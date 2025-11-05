@@ -178,7 +178,7 @@
         "label": "Firmware",
         "icon": "chip",
         "component": "./components/Firmware",
-        "order": 3,
+        "order": 99,
         "enabled": true
       },
       {
@@ -186,7 +186,7 @@
         "label": "Data",
         "icon": "database",
         "component": "./components/Data",
-        "order": 4,
+        "order": 3,
         "enabled": true
       }
     ],

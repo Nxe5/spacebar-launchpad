@@ -136,11 +136,11 @@
         "enabled": true
       },
       {
-        "id": "hardware",
-        "label": "Hardware",
-        "icon": "cpu",
-        "component": "./components/Hardware",
-        "order": 4,
+        "id": "firmware",
+        "label": "Firmware",
+        "icon": "chip",
+        "component": "./components/Firmware",
+        "order": 99,
         "enabled": true
       }
     ],
