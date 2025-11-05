@@ -1,0 +1,216 @@
+{
+  "$schema": "https://spacebarlabs.com/schemas/device-manifest-v1.json",
+  "manifestVersion": "1.0.0",
+  
+  "device": {
+    "id": "nano-01",
+    "name": "Nano-01 Macropad",
+    "manufacturer": "Spacebar Labs",
+    "productId": "0x4E30",
+    "vendorId": "0x5342",
+    "serialPattern": "NANO-[A-Z0-9]{8}",
+    "type": "macropad",
+    "category": "input-device",
+    "description": "8-key compact macropad with RGB lighting"
+  },
+
+  "module": {
+    "version": "1.0.0",
+    "author": "Spacebar Labs",
+    "license": "MIT",
+    "entryPoint": "./index.js"
+  },
+
+  "connection": {
+    "types": ["serial", "usb-hid"],
+    "serial": {
+      "baudRate": 115200,
+      "dataBits": 8,
+      "stopBits": 1,
+      "parity": "none",
+      "handshake": "custom",
+      "autoDetect": true
+    },
+    "usbHid": {
+      "usagePage": 0xFF60,
+      "usage": 0x61,
+      "reportSize": 64
+    },
+    "protocol": {
+      "version": "2.0",
+      "encoding": "binary",
+      "endianness": "little",
+      "checksumType": "crc32"
+    }
+  },
+
+  "capabilities": {
+    "lighting": {
+      "enabled": true,
+      "type": "rgb-per-key",
+      "colors": 16777216,
+      "effects": ["solid", "breathing", "wave", "reactive"],
+      "zones": 8,
+      "customizable": true
+    },
+    "keyBinding": {
+      "enabled": true,
+      "keys": 8,
+      "layers": 2,
+      "macroSupport": true,
+      "remappable": true,
+      "profiles": true
+    },
+    "macros": {
+      "enabled": true,
+      "maxLength": 500,
+      "storage": "device",
+      "types": ["keypress", "text", "delay"],
+      "scripting": false
+    },
+    "firmware": {
+      "updatable": true,
+      "method": "dfu",
+      "currentVersion": "2.1.0",
+      "minVersion": "1.5.0",
+      "maxSize": 131072
+    },
+    "storage": {
+      "type": "flash",
+      "size": 2048,
+      "userAccessible": true
+    },
+    "display": {
+      "enabled": false
+    },
+    "wireless": {
+      "enabled": true,
+      "chipset": "ESP32-PICO",
+      "bluetooth": {
+        "supported": true,
+        "version": "BLE 5.0",
+        "profiles": ["GATT", "SPP"],
+        "pentesting": {
+          "enabled": true,
+          "features": [
+            "scan",
+            "advertise",
+            "spoof-mac",
+            "replay-basic"
+          ]
+        }
+      },
+      "wifi": {
+        "supported": true,
+        "bands": ["2.4GHz"],
+        "standards": ["802.11b", "802.11g", "802.11n"],
+        "pentesting": {
+          "enabled": true,
+          "features": [
+            "scan",
+            "deauth (dev)",
+            "packet-capture",
+            "handshake-capture"
+          ]
+        }
+      }
+    },
+    "audio": {
+      "enabled": true,
+      "dac": {
+        "chip": "integrated",
+        "bitDepth": 24,
+        "sampleRates": [44100, 48000, 96000],
+        "channels": 2,
+        "supportedFormats": ["wav", "flac", "mp3", "aac"],
+        "storage": "device"
+      },
+      "playback": {
+        "queue": true,
+        "repeat": true,
+        "shuffle": true,
+        "maxTrackSizeBytes": 16777216
+      }
+    }
+  },
+
+  "requirements": {
+    "app": {
+      "minVersion": "1.0.0"
+    },
+    "os": {
+      "windows": "10+",
+      "macos": "10.15+",
+      "linux": "kernel 5.4+"
+    },
+    "runtime": {
+      "node": "18.0.0",
+      "electron": "28.0.0"
+    },
+    "permissions": [
+      "serial",
+      "usb",
+      "filesystem:read",
+      "filesystem:write"
+    ]
+  },
+
+  "ui": {
+    "navigation": [
+      {
+        "id": "music",
+        "label": "Music",
+        "icon": "music",
+        "component": "./components/Music",
+        "order": 1,
+        "enabled": true
+      },
+      {
+        "id": "applications",
+        "label": "Applications",
+        "icon": "apps",
+        "component": "./components/Applications",
+        "order": 2,
+        "enabled": true
+      },
+      {
+        "id": "firmware",
+        "label": "Firmware",
+        "icon": "chip",
+        "component": "./components/Firmware",
+        "order": 3,
+        "enabled": true
+      },
+      {
+        "id": "data",
+        "label": "Data",
+        "icon": "database",
+        "component": "./components/Data",
+        "order": 4,
+        "enabled": true
+      }
+    ],
+    "theme": {
+      "primaryColor": "#6366f1",
+      "accentColor": "#8b5cf6"
+    }
+  },
+
+  "api": {
+    "version": "1.0",
+    "endpoints": {
+      "firmware": "https://api.spacebarlabs.com/firmware/nano-01",
+      "profiles": "https://api.spacebarlabs.com/profiles/nano-01",
+      "updates": "https://api.spacebarlabs.com/updates/nano-01",
+      "wireless": "https://api.spacebarlabs.com/wireless/nano-01",
+      "music": "https://api.spacebarlabs.com/music/nano-01"
+    }
+  },
+
+  "localization": {
+    "defaultLanguage": "en",
+    "supportedLanguages": ["en", "es", "fr", "de", "ja", "zh"],
+    "translationPath": "./locales"
+  }
+}
+

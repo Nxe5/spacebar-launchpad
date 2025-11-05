@@ -1,10 +1,7 @@
 import { app, BrowserWindow, ipcMain } from 'electron';
 import { join } from 'path';
-import { fileURLToPath } from 'url';
-import ModuleManager from './modules/ModuleManager';
-import ConfigManager, { type AppConfig } from './config/ConfigManager';
-
-const __dirname = fileURLToPath(new URL('.', import.meta.url));
+import { ModuleManager } from './modules/ModuleManager';
+import { ConfigManager, type AppConfig } from './config/ConfigManager';
 
 // Keep a global reference of the window object
 let mainWindow: BrowserWindow | null = null;
@@ -12,6 +9,12 @@ const moduleManager = new ModuleManager();
 const configManager = new ConfigManager();
 
 function createWindow(): void {
+  // Get the preload path - use app.getAppPath() which is available after app is ready
+  const appPath = app.getAppPath();
+  const preloadPath = process.env.NODE_ENV === 'development'
+    ? join(appPath, 'dist-electron/preload/index.cjs')
+    : join(appPath, 'dist-electron/preload/index.cjs');
+
   mainWindow = new BrowserWindow({
     width: 1200,
     height: 800,
@@ -20,7 +23,7 @@ function createWindow(): void {
     frame: true,
     titleBarStyle: 'default',
     webPreferences: {
-      preload: join(__dirname, '../preload/index.js'),
+      preload: preloadPath,
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: false,
@@ -29,10 +32,15 @@ function createWindow(): void {
 
   // Load the app
   if (process.env.NODE_ENV === 'development') {
-    mainWindow.loadURL('http://localhost:5173');
+    // In development, load from Vite dev server
+    const VITE_DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL || 'http://localhost:5173';
+    mainWindow.loadURL(VITE_DEV_SERVER_URL);
+    // Open DevTools for debugging
     mainWindow.webContents.openDevTools();
   } else {
-    mainWindow.loadFile(join(__dirname, '../renderer/index.html'));
+    // In production, load from built files
+    const appPath = app.getAppPath();
+    mainWindow.loadFile(join(appPath, 'dist/renderer/index.html'));
   }
 
   mainWindow.on('closed', () => {
@@ -41,20 +49,42 @@ function createWindow(): void {
 }
 
 function setupIpcHandlers(): void {
+  console.log('[Main] Setting up IPC handlers...');
+  
   // Manifest handlers
   ipcMain.handle('manifest:loadAll', async () => {
     try {
+      console.log('[IPC] ========================================');
+      console.log('[IPC] manifest:loadAll called');
+      console.log('[IPC] Starting moduleManager.initialize()...');
+      
+      const startTime = Date.now();
       await moduleManager.initialize();
-      return moduleManager.getManifests();
+      const initTime = Date.now() - startTime;
+      console.log(`[IPC] ModuleManager initialized in ${initTime}ms`);
+      
+      const manifests = moduleManager.getManifests();
+      console.log('[IPC] Retrieved manifests from ModuleManager:', manifests.length);
+      console.log('[IPC] Manifest details:');
+      manifests.forEach((manifest, index) => {
+        console.log(`  ${index + 1}. ${manifest.device.name} (${manifest.device.id}) - Type: ${manifest.device.type}`);
+      });
+      
+      console.log('[IPC] Returning manifests to renderer...');
+      console.log('[IPC] ========================================');
+      return manifests;
     } catch (error) {
-      console.error('Failed to load manifests:', error);
+      console.error('[IPC] ❌ Failed to load manifests:', error);
+      if (error instanceof Error) {
+        console.error('[IPC] Error stack:', error.stack);
+      }
       return [];
     }
   });
 
   ipcMain.handle('manifest:load', async (_event, modulePath: string) => {
     try {
-      const { default: ManifestLoader } = await import('./manifest/ManifestLoader');
+      const { ManifestLoader } = await import('./manifest/ManifestLoader');
       const loader = new ManifestLoader();
       return await loader.loadManifest(modulePath);
     } catch (error) {
@@ -94,8 +124,9 @@ function setupIpcHandlers(): void {
 
 // This method will be called when Electron has finished initialization
 app.on('ready', async () => {
+  console.log('[Main] App ready, setting up IPC handlers');
   setupIpcHandlers();
-  await moduleManager.initialize();
+  console.log('[Main] Creating window');
   createWindow();
 });
 

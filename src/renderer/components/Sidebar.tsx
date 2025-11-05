@@ -3,37 +3,18 @@ import { useAppStore } from '../store/appStore';
 function Sidebar() {
   const { selectedDevice, navigation, activeView, setActiveView } = useAppStore();
 
-  if (!selectedDevice) {
-    return (
-      <aside className="w-64 border-r border-border bg-card">
-        <div className="flex h-full flex-col p-4">
-          <div className="text-center text-sm text-muted-foreground">
-            Select a device to view options
-          </div>
-          <div className="mt-auto space-y-2">
-            <button
-              onClick={() => setActiveView('settings')}
-              className="w-full rounded-md px-3 py-2 text-left text-sm hover:bg-accent"
-            >
-              Settings
-            </button>
-            <button
-              onClick={() => setActiveView('donate')}
-              className="w-full rounded-md px-3 py-2 text-left text-sm hover:bg-accent"
-            >
-              Donate
-            </button>
-          </div>
-        </div>
-      </aside>
-    );
-  }
+  // Sort navigation items by order if available
+  const sortedNavigation = [...navigation].sort((a, b) => {
+    const aOrder = (a as { order?: number }).order ?? 999;
+    const bOrder = (b as { order?: number }).order ?? 999;
+    return aOrder - bOrder;
+  });
 
   return (
     <aside className="w-64 border-r border-border bg-card">
       <div className="flex h-full flex-col">
         <nav className="flex-1 space-y-1 p-4">
-          {navigation.map((item) => (
+          {sortedNavigation.map((item) => (
             <button
               key={item.id}
               onClick={() => setActiveView(item.id)}
@@ -46,6 +27,11 @@ function Sidebar() {
               {item.label}
             </button>
           ))}
+          {sortedNavigation.length === 0 && (
+            <div className="text-center text-xs text-muted-foreground py-2">
+              Select a device to view options
+            </div>
+          )}
         </nav>
 
         <div className="border-t border-border p-4">

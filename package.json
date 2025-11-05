@@ -1,8 +1,9 @@
 {
   "name": "spacebar-launchpad",
   "version": "1.0.0",
+  "type": "module",
   "description": "Unified control center for Spacebar Labs hardware ecosystem",
-  "main": "dist-electron/main.js",
+  "main": "dist-electron/index.js",
   "author": "Spacebar Labs",
   "license": "MIT",
   "scripts": {
@@ -22,7 +23,6 @@
     "zustand": "^4.4.7",
     "serialport": "^12.0.0",
     "usb": "^2.11.0",
-    "crypto": "^1.0.1",
     "ajv": "^8.12.0",
     "semver": "^7.5.4"
   },
@@ -52,4 +52,3 @@
     "vitest": "^1.1.0"
   }
 }
-
