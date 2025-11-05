@@ -1,0 +1,168 @@
+{
+  "$schema": "https://spacebarlabs.com/schemas/device-manifest-v1.json",
+  "manifestVersion": "1.0.0",
+  
+  "device": {
+    "id": "mp-01",
+    "name": "MP-01 Macropad",
+    "manufacturer": "Spacebar Labs",
+    "productId": "0x4D50",
+    "vendorId": "0x5342",
+    "serialPattern": "MP01-[A-Z0-9]{8}",
+    "type": "macropad",
+    "category": "input-device",
+    "description": "16-key programmable macropad with RGB lighting"
+  },
+
+  "module": {
+    "version": "1.0.0",
+    "author": "Spacebar Labs",
+    "license": "MIT",
+    "entryPoint": "./index.js"
+  },
+
+  "connection": {
+    "types": ["serial", "usb-hid"],
+    "serial": {
+      "baudRate": 115200,
+      "dataBits": 8,
+      "stopBits": 1,
+      "parity": "none",
+      "handshake": "custom",
+      "autoDetect": true
+    },
+    "usbHid": {
+      "usagePage": 0xFF60,
+      "usage": 0x61,
+      "reportSize": 64
+    },
+    "protocol": {
+      "version": "2.0",
+      "encoding": "binary",
+      "endianness": "little",
+      "checksumType": "crc32"
+    }
+  },
+
+  "capabilities": {
+    "lighting": {
+      "enabled": true,
+      "type": "rgb-per-key",
+      "colors": 16777216,
+      "effects": ["solid", "breathing", "wave", "reactive", "custom"],
+      "zones": 16,
+      "customizable": true
+    },
+    "keyBinding": {
+      "enabled": true,
+      "keys": 16,
+      "layers": 4,
+      "macroSupport": true,
+      "remappable": true,
+      "profiles": true
+    },
+    "macros": {
+      "enabled": true,
+      "maxLength": 1000,
+      "storage": "device",
+      "types": ["keypress", "text", "delay", "mouse"],
+      "scripting": true
+    },
+    "firmware": {
+      "updatable": true,
+      "method": "dfu",
+      "currentVersion": "3.2.1",
+      "minVersion": "2.0.0",
+      "maxSize": 262144
+    },
+    "storage": {
+      "type": "flash",
+      "size": 4096,
+      "userAccessible": true
+    },
+    "display": {
+      "enabled": false
+    },
+    "audio": {
+      "enabled": false
+    }
+  },
+
+  "requirements": {
+    "app": {
+      "minVersion": "1.0.0"
+    },
+    "os": {
+      "windows": "10+",
+      "macos": "10.15+",
+      "linux": "kernel 5.4+"
+    },
+    "runtime": {
+      "node": "18.0.0",
+      "electron": "28.0.0"
+    },
+    "permissions": [
+      "serial",
+      "usb",
+      "filesystem:read",
+      "filesystem:write"
+    ]
+  },
+
+  "ui": {
+    "navigation": [
+      {
+        "id": "lighting",
+        "label": "Lighting",
+        "icon": "lightbulb",
+        "component": "./components/Lighting",
+        "order": 1,
+        "enabled": true
+      },
+      {
+        "id": "keybinding",
+        "label": "Key Binding",
+        "icon": "keyboard",
+        "component": "./components/KeyBinding",
+        "order": 2,
+        "enabled": true
+      },
+      {
+        "id": "macros",
+        "label": "Macros",
+        "icon": "code",
+        "component": "./components/Macros",
+        "order": 3,
+        "enabled": true
+      },
+      {
+        "id": "hardware",
+        "label": "Hardware",
+        "icon": "cpu",
+        "component": "./components/Hardware",
+        "order": 4,
+        "enabled": true
+      }
+    ],
+    "theme": {
+      "primaryColor": "#6366f1",
+      "accentColor": "#8b5cf6"
+    }
+  },
+
+  "api": {
+    "version": "1.0",
+    "endpoints": {
+      "firmware": "https://api.spacebarlabs.com/firmware/mp-01",
+      "profiles": "https://api.spacebarlabs.com/profiles/mp-01",
+      "updates": "https://api.spacebarlabs.com/updates/mp-01"
+    }
+  },
+
+  "localization": {
+    "defaultLanguage": "en",
+    "supportedLanguages": ["en", "es", "fr", "de", "ja", "zh"],
+    "translationPath": "./locales"
+  }
+}
+
