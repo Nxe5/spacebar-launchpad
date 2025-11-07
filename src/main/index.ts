@@ -2,6 +2,7 @@ import { app, BrowserWindow, ipcMain } from 'electron';
 import { join } from 'path';
 import { ModuleManager } from './modules/ModuleManager';
 import { ConfigManager, type AppConfig } from './config/ConfigManager';
+import { setupMacropadHandlers } from './ipc/macropadHandlers';
 
 // Keep a global reference of the window object
 let mainWindow: BrowserWindow | null = null;
@@ -126,6 +127,7 @@ function setupIpcHandlers(): void {
 app.on('ready', async () => {
   console.log('[Main] App ready, setting up IPC handlers');
   setupIpcHandlers();
+  setupMacropadHandlers();
   console.log('[Main] Creating window');
   createWindow();
 });

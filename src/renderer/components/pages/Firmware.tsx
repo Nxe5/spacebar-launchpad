@@ -20,12 +20,7 @@ function Firmware() {
   };
 
   return (
-    <div className="flex flex-1 flex-col overflow-auto p-6">
-      <div className="mb-6">
-        <h1 className="text-2xl font-bold">Firmware</h1>
-        <p className="text-sm text-muted-foreground mt-1">Check for updates or upload custom firmware</p>
-      </div>
-
+    <div className="flex flex-1 flex-col overflow-auto">
       <div className="max-w-xl space-y-6">
         <section className="rounded-lg border border-border bg-card p-6">
           <div className="flex items-center gap-3">

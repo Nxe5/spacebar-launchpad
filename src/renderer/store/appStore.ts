@@ -29,6 +29,7 @@ interface AppState {
   // Initialization
   initialized: boolean;
   initialize: () => Promise<void>;
+  refreshDevices: () => Promise<void>;
 
   // Config helpers (for Settings page)
   getConfig: (key: string) => unknown;
@@ -114,10 +115,11 @@ export const useAppStore = create<AppState>((set, get) => ({
           },
           ui: {
             navigation: [
-              { id: 'lighting', label: 'Lighting', order: 1 },
-              { id: 'keybinding', label: 'Key Binding', order: 2 },
-              { id: 'macros', label: 'Macros', order: 3 },
-              { id: 'firmware', label: 'Firmware', order: 99 },
+              { id: 'macropad', label: 'Macropad', icon: 'keyboard', order: 1 },
+              { id: 'macros', label: 'Macros', icon: 'layers', order: 2 },
+              { id: 'lighting', label: 'Lighting', icon: 'lightbulb', order: 3 },
+              { id: 'raw-config', label: 'Raw Config', icon: 'file-json', order: 4 },
+              { id: 'firmware', label: 'Firmware', icon: 'upload', order: 99 },
             ],
           },
         },
@@ -236,6 +238,91 @@ export const useAppStore = create<AppState>((set, get) => ({
       // Still set initialized to true to show error state
       set({ initialized: true });
       console.log('[AppStore] ========================================');
+    }
+  },
+
+  refreshDevices: async () => {
+    console.log('[AppStore] 🔄 Refreshing devices...');
+    try {
+      // Reset devices list
+      set({ connectedDevices: [] });
+      
+      // Reload manifests (similar to initialize but without the initialized check)
+      let manifests: unknown[] = [];
+      const fallbackManifests: unknown[] = [
+        {
+          device: {
+            id: 'mp-01',
+            name: 'MP-01 Macropad',
+            type: 'macropad',
+          },
+          ui: {
+            navigation: [
+              { id: 'macropad', label: 'Macropad', icon: 'keyboard', order: 1 },
+              { id: 'macros', label: 'Macros', icon: 'layers', order: 2 },
+              { id: 'lighting', label: 'Lighting', icon: 'lightbulb', order: 3 },
+              { id: 'raw-config', label: 'Raw Config', icon: 'file-json', order: 4 },
+              { id: 'firmware', label: 'Firmware', icon: 'upload', order: 99 },
+            ],
+          },
+        },
+        {
+          device: {
+            id: 'nano-01',
+            name: 'Nano-01',
+            type: 'pentest-player',
+          },
+          ui: {
+            navigation: [
+              { id: 'music', label: 'Music', order: 1 },
+              { id: 'applications', label: 'Applications', order: 2 },
+              { id: 'data', label: 'Data', order: 3 },
+              { id: 'firmware', label: 'Firmware', order: 99 },
+            ],
+          },
+        },
+      ];
+
+      if (window.electronAPI) {
+        try {
+          manifests = await window.electronAPI.loadManifests();
+          console.log('[AppStore] ✅ Manifests reloaded');
+        } catch (error) {
+          console.error('[AppStore] ❌ Error reloading manifests:', error);
+        }
+      }
+
+      // Use fallback if no manifests loaded
+      if (!Array.isArray(manifests) || manifests.length === 0) {
+        console.warn('[AppStore] ⚠️  No manifests loaded. Using fallback devices.');
+        manifests = fallbackManifests;
+      }
+
+      // Convert manifests to devices
+      const devices: Device[] = Array.isArray(manifests)
+        ? manifests
+            .filter((manifest): manifest is { device: { id: string; name: string; type: string } } => {
+              return (
+                manifest !== null &&
+                typeof manifest === 'object' &&
+                'device' in manifest &&
+                typeof (manifest as { device?: unknown }).device === 'object' &&
+                (manifest as { device: { id?: unknown; name?: unknown; type?: unknown } }).device?.id !== undefined
+              );
+            })
+            .map((manifest) => ({
+              id: manifest.device.id,
+              name: manifest.device.name,
+              type: manifest.device.type,
+              connected: false,
+              manifest: manifest,
+            }))
+        : [];
+
+      set({ connectedDevices: devices });
+      console.log('[AppStore] ✅ Devices refreshed:', devices.length);
+    } catch (error) {
+      console.error('[AppStore] ❌ Failed to refresh devices:', error);
     }
   },
 }));

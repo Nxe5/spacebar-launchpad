@@ -54,6 +54,30 @@ const electronAPI = {
   onDeviceDisconnected: (callback) => {
     ipcRenderer.on('device:disconnected', (_event, deviceId) => callback(deviceId));
   },
+  
+  // Macropad API
+  macropad: {
+    // Device Discovery
+    discover: () => ipcRenderer.invoke('macropad:discover'),
+    testDevice: (ip) => ipcRenderer.invoke('macropad:testDevice', ip),
+    getStatus: (ip) => ipcRenderer.invoke('macropad:getStatus', ip),
+    testConnection: (ip) => ipcRenderer.invoke('macropad:testConnection', ip),
+    
+    // Configuration
+    getConfig: (deviceIP, configType) => ipcRenderer.invoke('macropad:getConfig', deviceIP, configType),
+    updateConfig: (deviceIP, configType, data) => ipcRenderer.invoke('macropad:updateConfig', deviceIP, configType, data),
+    
+    // Macros
+    getMacros: (deviceIP) => ipcRenderer.invoke('macropad:getMacros', deviceIP),
+    getMacro: (deviceIP, macroId) => ipcRenderer.invoke('macropad:getMacro', deviceIP, macroId),
+    saveMacro: (deviceIP, macro) => ipcRenderer.invoke('macropad:saveMacro', deviceIP, macro),
+    deleteMacro: (deviceIP, macroId) => ipcRenderer.invoke('macropad:deleteMacro', deviceIP, macroId),
+    
+    // System
+    getSystemStatus: (deviceIP) => ipcRenderer.invoke('macropad:getSystemStatus', deviceIP),
+    restoreConfig: (deviceIP, configType) => ipcRenderer.invoke('macropad:restoreConfig', deviceIP, configType),
+    reboot: (deviceIP) => ipcRenderer.invoke('macropad:reboot', deviceIP),
+  },
 };
 
 console.log('[Preload] Exposing electronAPI to window');

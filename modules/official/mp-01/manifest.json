@@ -22,7 +22,14 @@
   },
 
   "connection": {
-    "types": ["serial", "usb-hid"],
+    "types": ["wifi", "serial", "usb-hid"],
+    "wifi": {
+      "defaultIP": "192.168.4.1",
+      "discoveryPort": 80,
+      "protocol": "http",
+      "apiBase": "/api",
+      "autoDiscover": true
+    },
     "serial": {
       "baudRate": 115200,
       "dataBits": 8,
@@ -112,33 +119,41 @@
   "ui": {
     "navigation": [
       {
-        "id": "lighting",
-        "label": "Lighting",
-        "icon": "lightbulb",
-        "component": "./components/Lighting",
-        "order": 1,
-        "enabled": true
-      },
-      {
-        "id": "keybinding",
-        "label": "Key Binding",
+        "id": "macropad",
+        "label": "Macropad",
         "icon": "keyboard",
-        "component": "./components/KeyBinding",
-        "order": 2,
+        "component": "./components/Macropad",
+        "order": 1,
         "enabled": true
       },
       {
         "id": "macros",
         "label": "Macros",
-        "icon": "code",
+        "icon": "layers",
         "component": "./components/Macros",
+        "order": 2,
+        "enabled": true
+      },
+      {
+        "id": "lighting",
+        "label": "Lighting",
+        "icon": "lightbulb",
+        "component": "./components/Lighting",
         "order": 3,
+        "enabled": true
+      },
+      {
+        "id": "raw-config",
+        "label": "Raw Config",
+        "icon": "file-json",
+        "component": "./components/RawConfig",
+        "order": 4,
         "enabled": true
       },
       {
         "id": "firmware",
         "label": "Firmware",
-        "icon": "chip",
+        "icon": "upload",
         "component": "./components/Firmware",
         "order": 99,
         "enabled": true

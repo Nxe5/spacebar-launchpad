@@ -1,0 +1,56 @@
+/**
+ * TypeScript definitions for Electron API exposed via preload script
+ */
+
+import type { Macro, SystemStatus } from '../../shared/types/macropad';
+
+export interface ElectronAPI {
+  // Device management
+  scanDevices: () => Promise<any[]>;
+  connectDevice: (deviceId: string) => Promise<boolean>;
+  disconnectDevice: (deviceId: string) => Promise<boolean>;
+
+  // Manifest management
+  loadManifests: () => Promise<any[]>;
+  loadManifest: (modulePath: string) => Promise<any>;
+
+  // Configuration
+  getConfig: (key: string) => Promise<any>;
+  setConfig: (key: string, value: any) => Promise<void>;
+
+  // Events
+  onDeviceConnected: (callback: (deviceId: string) => void) => void;
+  onDeviceDisconnected: (callback: (deviceId: string) => void) => void;
+
+  // Macropad API
+  macropad: {
+    // Device Discovery
+    discover: () => Promise<{ success: boolean; devices: any[]; error?: string }>;
+    testDevice: (ip: string) => Promise<{ success: boolean; device: any | null; error?: string }>;
+    getStatus: (ip: string) => Promise<{ success: boolean; online: boolean; info?: any; error?: string }>;
+    testConnection: (ip: string) => Promise<{ success: boolean; connected: boolean; error?: string }>;
+
+    // Configuration
+    getConfig: (deviceIP: string, configType: string) => Promise<{ success: boolean; data?: any; error?: string }>;
+    updateConfig: (deviceIP: string, configType: string, data: any) => Promise<{ success: boolean; error?: string }>;
+
+    // Macros
+    getMacros: (deviceIP: string) => Promise<{ success: boolean; macros: Macro[]; error?: string }>;
+    getMacro: (deviceIP: string, macroId: string) => Promise<{ success: boolean; macro: Macro | null; error?: string }>;
+    saveMacro: (deviceIP: string, macro: Macro) => Promise<{ success: boolean; error?: string }>;
+    deleteMacro: (deviceIP: string, macroId: string) => Promise<{ success: boolean; error?: string }>;
+
+    // System
+    getSystemStatus: (deviceIP: string) => Promise<{ success: boolean; status: SystemStatus | null; error?: string }>;
+    restoreConfig: (deviceIP: string, configType: string) => Promise<{ success: boolean; error?: string }>;
+    reboot: (deviceIP: string) => Promise<{ success: boolean; error?: string }>;
+  };
+}
+
+declare global {
+  interface Window {
+    electronAPI: ElectronAPI;
+  }
+}
+
+export {};
