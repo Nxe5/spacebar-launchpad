@@ -26,19 +26,33 @@ function RawConfig() {
   }, [selectedDevice, activeTab]);
 
   const loadConfig = async (tab: ConfigTab) => {
-    // For now, use placeholder - will implement serial communication
     setLoading(true);
     setError(null);
 
     try {
+      // Check if device is connected
+      if (!selectedDevice?.connected || !selectedDevice?.serialPort) {
+        setError('Device not connected. Please assign a serial port in the header.');
+        setLoading(false);
+        return;
+      }
+
       if (window.electronAPI?.macropad) {
-        // Will implement serial communication here
-        // For now, show placeholder
-        setConfigData((prev) => ({
-          ...prev,
-          [tab]: JSON.stringify({ message: 'Serial communication not yet implemented' }, null, 2),
-        }));
-        setEditedContent(JSON.stringify({ message: 'Serial communication not yet implemented' }, null, 2));
+        try {
+          const result = await window.electronAPI.macropad.getConfig(selectedDevice.id, tab);
+          if (result.success && result.data) {
+            const formattedJson = JSON.stringify(result.data, null, 2);
+            setConfigData((prev) => ({
+              ...prev,
+              [tab]: formattedJson,
+            }));
+            setEditedContent(formattedJson);
+          } else {
+            setError(result.error || `Failed to load ${tab} configuration`);
+          }
+        } catch (err) {
+          setError(err instanceof Error ? err.message : `Failed to load ${tab} configuration`);
+        }
       } else {
         // Development mode - show placeholder
         const placeholder = {
@@ -65,15 +79,36 @@ function RawConfig() {
       return;
     }
 
+    // Check if device is connected
+    if (!selectedDevice?.connected || !selectedDevice?.serialPort) {
+      setError('Device not connected. Please assign a serial port in the header.');
+      return;
+    }
+
     setSaving(true);
     setError(null);
 
     try {
       // Validate JSON
-      JSON.parse(editedContent);
+      const parsedData = JSON.parse(editedContent);
 
-      // Will implement serial communication save here
-      setError('Serial communication not yet implemented');
+      // Save via serial communication
+      const result = await window.electronAPI.macropad.updateConfig(
+        selectedDevice.id,
+        activeTab,
+        parsedData
+      );
+
+      if (result.success) {
+        // Update the stored config data
+        setConfigData((prev) => ({
+          ...prev,
+          [activeTab]: editedContent,
+        }));
+        setError(null);
+      } else {
+        setError(result.error || 'Failed to save configuration');
+      }
     } catch (err) {
       if (err instanceof SyntaxError) {
         setError(`Invalid JSON: ${err.message}`);
@@ -91,12 +126,32 @@ function RawConfig() {
       return;
     }
 
+    // Check if device is connected
+    if (!selectedDevice?.connected || !selectedDevice?.serialPort) {
+      setError('Device not connected. Please assign a serial port in the header.');
+      return;
+    }
+
     if (!confirm(`Are you sure you want to restore ${activeTab} to defaults?`)) {
       return;
     }
 
-    // Will implement serial communication restore here
-    setError('Serial communication not yet implemented');
+    setSaving(true);
+    setError(null);
+
+    try {
+      const result = await window.electronAPI.macropad.restoreConfig(selectedDevice.id, activeTab);
+      if (result.success) {
+        // Reload the config after restore
+        await loadConfig(activeTab);
+      } else {
+        setError(result.error || 'Failed to restore configuration');
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unknown error');
+    } finally {
+      setSaving(false);
+    }
   };
 
   const tabs: { id: ConfigTab; label: string; icon: string }[] = [

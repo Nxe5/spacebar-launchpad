@@ -24,44 +24,62 @@ function Lighting() {
   }, [selectedDevice]);
 
   const loadLightingConfig = async () => {
-    if (!window.electronAPI?.macropad) {
-      // Development mode (no Electron API) – use placeholder data silently
-        const initialConfig: LedsConfig = {
-          leds: {
-            config: [
-              // Only buttons get LEDs (match Macropad naming)
-              ...['button-1','button-2','button-3','button-4','button-5','button-6','button-7','button-8','button-9','button-10','button-11','button-12','button-13','button-14','button-15','button-16','button-17','button-18'].map((id) => ({
-                id,
-                layers: {
-                  default: {
-                    // default colors
-                    normal: { r: 51, g: 51, b: 51 },
-                    pressed: { r: 200, g: 200, b: 200 },
-                    // optional intensities (0-255)
-                    normalIntensity: 10,
-                    pressedIntensity: 10,
-                  } as any,
-                },
-              })),
-            ],
-          },
-        };
-        setLedsConfig(initialConfig);
-        setOriginalLedsConfig(JSON.parse(JSON.stringify(initialConfig))); // Deep copy
-        return;
-    }
-
     setLoading(true);
     setError(null);
 
     try {
-      // TODO: Replace with serial communication using device ID
-      const result = await window.electronAPI.macropad.getConfig(selectedDevice?.id || '', 'leds');
-      if (result.success && result.data) {
-        setLedsConfig(result.data);
-        setOriginalLedsConfig(JSON.parse(JSON.stringify(result.data))); // Deep copy
+      // Check if device is connected
+      if (!selectedDevice?.connected || !selectedDevice?.serialPort) {
+        setError('Device not connected. Please assign a serial port in the header.');
+        setLoading(false);
+        return;
+      }
+
+      // Always set up default config first (as fallback)
+      const defaultConfig: LedsConfig = {
+        leds: {
+          config: [
+            // Only buttons get LEDs (match Macropad naming)
+            ...['button-1','button-2','button-3','button-4','button-5','button-6','button-7','button-8','button-9','button-10','button-11','button-12','button-13','button-14','button-15','button-16','button-17','button-18'].map((id) => ({
+              id,
+              layers: {
+                default: {
+                  // default colors
+                  normal: { r: 51, g: 51, b: 51 },
+                  pressed: { r: 200, g: 200, b: 200 },
+                  // optional intensities (0-255)
+                  normalIntensity: 10,
+                  pressedIntensity: 10,
+                } as any,
+              },
+            })),
+          ],
+        },
+      };
+
+      if (window.electronAPI?.macropad) {
+        // Try to load config from device
+        try {
+          const result = await window.electronAPI.macropad.getConfig(selectedDevice.id, 'leds');
+          if (result.success && result.data) {
+            setLedsConfig(result.data);
+            setOriginalLedsConfig(JSON.parse(JSON.stringify(result.data))); // Deep copy
+          } else {
+            // Fallback to default config if load fails
+            console.warn('Failed to load lighting config, using default:', result.error);
+            setLedsConfig(defaultConfig);
+            setOriginalLedsConfig(JSON.parse(JSON.stringify(defaultConfig))); // Deep copy
+          }
+        } catch (err) {
+          console.error('Error loading lighting config, using default:', err);
+          // Use default config on error
+          setLedsConfig(defaultConfig);
+          setOriginalLedsConfig(JSON.parse(JSON.stringify(defaultConfig))); // Deep copy
+        }
       } else {
-        setError(result.error || 'Failed to load lighting configuration');
+        // Development mode (no Electron API) – use placeholder data
+        setLedsConfig(defaultConfig);
+        setOriginalLedsConfig(JSON.parse(JSON.stringify(defaultConfig))); // Deep copy
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unknown error');

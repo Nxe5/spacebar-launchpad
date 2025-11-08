@@ -1,5 +1,6 @@
-import { app, BrowserWindow, ipcMain } from 'electron';
+import { app, BrowserWindow, ipcMain, shell } from 'electron';
 import { join } from 'path';
+import { existsSync, statSync } from 'fs';
 import { ModuleManager } from './modules/ModuleManager';
 import { ConfigManager, type AppConfig } from './config/ConfigManager';
 import { setupMacropadHandlers } from './ipc/macropadHandlers';
@@ -13,7 +14,7 @@ function createWindow(): void {
   // Get the preload path - use app.getAppPath() which is available after app is ready
   const appPath = app.getAppPath();
   const preloadPath = process.env.NODE_ENV === 'development'
-    ? join(appPath, 'dist-electron/preload/index.cjs')
+    ? join(appPath, 'src/preload/preload.cjs')
     : join(appPath, 'dist-electron/preload/index.cjs');
 
   mainWindow = new BrowserWindow({
@@ -30,6 +31,17 @@ function createWindow(): void {
       sandbox: false,
     },
   });
+
+  // Log preload path for debugging
+  console.log('[Main] Preload script path:', preloadPath);
+  if (existsSync(preloadPath)) {
+    console.log('[Main] Preload script exists');
+    const stats = statSync(preloadPath);
+    console.log('[Main] Preload script size:', stats.size, 'bytes');
+    console.log('[Main] Preload script modified:', stats.mtime);
+  } else {
+    console.error('[Main] Preload script NOT FOUND at:', preloadPath);
+  }
 
   // Load the app
   if (process.env.NODE_ENV === 'development') {
@@ -120,6 +132,17 @@ function setupIpcHandlers(): void {
   ipcMain.handle('config:set', (_event, key: string, value: unknown) => {
     const configKey = key as keyof AppConfig;
     configManager.set(configKey, value as AppConfig[typeof configKey]);
+  });
+
+  // Open external URL in default browser
+  ipcMain.handle('openExternal', async (_event, url: string) => {
+    try {
+      await shell.openExternal(url);
+      return { success: true };
+    } catch (error) {
+      console.error('Error opening external URL:', error);
+      return { success: false, error: error instanceof Error ? error.message : 'Unknown error' };
+    }
   });
 }
 

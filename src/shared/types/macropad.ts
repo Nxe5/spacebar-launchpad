@@ -7,8 +7,9 @@
 export interface MacropadDevice {
   id: string;
   name: string;
-  ip: string;
-  port: number;
+  ip?: string; // Optional for WiFi devices
+  port?: number; // Optional for WiFi devices
+  serialPort?: string; // Serial port path for serial devices
   version: string;
   status: 'connected' | 'disconnected' | 'error' | 'connecting';
   lastSeen: number;
@@ -24,6 +25,8 @@ export interface DeviceCapabilities {
   layers: number;
   wifi: boolean;
   ota: boolean;
+  serial?: boolean; // Serial communication support
+  usbCdc?: boolean; // Native USB CDC (ESP32-S3) vs bridge chip
 }
 
 export interface DeviceInfo {

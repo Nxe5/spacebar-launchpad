@@ -21,6 +21,10 @@ export interface ElectronAPI {
   // Events
   onDeviceConnected: (callback: (deviceId: string) => void) => void;
   onDeviceDisconnected: (callback: (deviceId: string) => void) => void;
+  onLog: (callback: (logLine: string) => void) => void;
+  
+  // Utilities
+  openExternal: (url: string) => Promise<{ success: boolean; error?: string }>;
 
   // Macropad API
   macropad: {
@@ -44,6 +48,22 @@ export interface ElectronAPI {
     getSystemStatus: (deviceIP: string) => Promise<{ success: boolean; status: SystemStatus | null; error?: string }>;
     restoreConfig: (deviceIP: string, configType: string) => Promise<{ success: boolean; error?: string }>;
     reboot: (deviceIP: string) => Promise<{ success: boolean; error?: string }>;
+    
+    // Serial-specific commands (CH9102F/CP2102N)
+    reset: (deviceId: string) => Promise<{ success: boolean; error?: string }>;
+    enterBootMode: (deviceId: string) => Promise<{ success: boolean; error?: string }>;
+    
+    // Logs
+    startLogs: (deviceId: string) => Promise<{ success: boolean; error?: string }>;
+    stopLogs: (deviceId: string) => Promise<{ success: boolean; error?: string }>;
+    
+    // Serial commands
+    sendSerialCommand: (deviceId: string, command: string) => Promise<{ success: boolean; response?: string; error?: string }>;
+    setBaudRate: (deviceId: string, baudRate: number) => Promise<{ success: boolean; error?: string }>;
+    
+    // Port management (for development/manual assignment)
+    listSerialPorts: () => Promise<{ success: boolean; ports: Array<{ path: string; manufacturer?: string; vendorId?: string; productId?: string; pnpId?: string }>; error?: string }>;
+    assignSerialPort: (deviceId: string, portPath: string) => Promise<{ success: boolean; device?: any; error?: string }>;
   };
 }
 

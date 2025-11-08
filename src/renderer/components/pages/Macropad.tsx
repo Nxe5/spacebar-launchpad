@@ -223,55 +223,89 @@ function Macropad() {
     setError(null);
 
     try {
-      if (window.electronAPI?.macropad) {
-        // TODO: Implement serial communication
-        setError('Serial communication not yet implemented');
-      } else {
-        // Development mode - create placeholder layout
-        const mockComponents: Component[] = [
-          // Display (rows 1-2, cols 1-3)
-          {
-            id: 'display-1',
-            type: 'display',
-            size: { rows: 2, columns: 3 },
-            startLocation: { row: 0, column: 0 },
-          },
-          // Button to left of encoder (row 1, col 4)
-          { id: 'button-1', type: 'button', size: { rows: 1, columns: 1 }, startLocation: { row: 0, column: 3 } },
-          // Encoder (row 1, col 5 - top rightmost)
-          {
-            id: 'encoder-1',
-            type: 'encoder',
-            size: { rows: 1, columns: 1 },
-            startLocation: { row: 0, column: 4 },
-            withButton: true,
-          },
-          // Buttons filling remaining spaces
-          { id: 'button-2', type: 'button', size: { rows: 1, columns: 1 }, startLocation: { row: 1, column: 3 } },
-          { id: 'button-3', type: 'button', size: { rows: 1, columns: 1 }, startLocation: { row: 1, column: 4 } },
-          { id: 'button-4', type: 'button', size: { rows: 1, columns: 1 }, startLocation: { row: 2, column: 0 } },
-          { id: 'button-5', type: 'button', size: { rows: 1, columns: 1 }, startLocation: { row: 2, column: 1 } },
-          { id: 'button-6', type: 'button', size: { rows: 1, columns: 1 }, startLocation: { row: 2, column: 2 } },
-          { id: 'button-7', type: 'button', size: { rows: 1, columns: 1 }, startLocation: { row: 2, column: 3 } },
-          { id: 'button-8', type: 'button', size: { rows: 1, columns: 1 }, startLocation: { row: 2, column: 4 } },
-          { id: 'button-9', type: 'button', size: { rows: 1, columns: 1 }, startLocation: { row: 3, column: 0 } },
-          { id: 'button-10', type: 'button', size: { rows: 1, columns: 1 }, startLocation: { row: 3, column: 1 } },
-          { id: 'button-11', type: 'button', size: { rows: 1, columns: 1 }, startLocation: { row: 3, column: 2 } },
-          { id: 'button-12', type: 'button', size: { rows: 1, columns: 1 }, startLocation: { row: 3, column: 3 } },
-          { id: 'button-13', type: 'button', size: { rows: 1, columns: 1 }, startLocation: { row: 3, column: 4 } },
-          { id: 'button-14', type: 'button', size: { rows: 1, columns: 1 }, startLocation: { row: 4, column: 0 } },
-          { id: 'button-15', type: 'button', size: { rows: 1, columns: 1 }, startLocation: { row: 4, column: 1 } },
-          { id: 'button-16', type: 'button', size: { rows: 1, columns: 1 }, startLocation: { row: 4, column: 2 } },
-          { id: 'button-17', type: 'button', size: { rows: 1, columns: 1 }, startLocation: { row: 4, column: 3 } },
-          { id: 'button-18', type: 'button', size: { rows: 1, columns: 1 }, startLocation: { row: 4, column: 4 } },
-        ];
+      // Check if device is connected
+      if (!selectedDevice?.connected || !selectedDevice?.serialPort) {
+        setError('Device not connected. Please assign a serial port in the header.');
+        setLoading(false);
+        return;
+      }
 
+      // Always set up mock data first (as fallback)
+      const mockComponents: Component[] = [
+        // Display (rows 1-2, cols 1-3)
+        {
+          id: 'display-1',
+          type: 'display',
+          size: { rows: 2, columns: 3 },
+          startLocation: { row: 0, column: 0 },
+        },
+        // Button to left of encoder (row 1, col 4)
+        { id: 'button-1', type: 'button', size: { rows: 1, columns: 1 }, startLocation: { row: 0, column: 3 } },
+        // Encoder (row 1, col 5 - top rightmost)
+        {
+          id: 'encoder-1',
+          type: 'encoder',
+          size: { rows: 1, columns: 1 },
+          startLocation: { row: 0, column: 4 },
+          withButton: true,
+        },
+        // Buttons filling remaining spaces
+        { id: 'button-2', type: 'button', size: { rows: 1, columns: 1 }, startLocation: { row: 1, column: 3 } },
+        { id: 'button-3', type: 'button', size: { rows: 1, columns: 1 }, startLocation: { row: 1, column: 4 } },
+        { id: 'button-4', type: 'button', size: { rows: 1, columns: 1 }, startLocation: { row: 2, column: 0 } },
+        { id: 'button-5', type: 'button', size: { rows: 1, columns: 1 }, startLocation: { row: 2, column: 1 } },
+        { id: 'button-6', type: 'button', size: { rows: 1, columns: 1 }, startLocation: { row: 2, column: 2 } },
+        { id: 'button-7', type: 'button', size: { rows: 1, columns: 1 }, startLocation: { row: 2, column: 3 } },
+        { id: 'button-8', type: 'button', size: { rows: 1, columns: 1 }, startLocation: { row: 2, column: 4 } },
+        { id: 'button-9', type: 'button', size: { rows: 1, columns: 1 }, startLocation: { row: 3, column: 0 } },
+        { id: 'button-10', type: 'button', size: { rows: 1, columns: 1 }, startLocation: { row: 3, column: 1 } },
+        { id: 'button-11', type: 'button', size: { rows: 1, columns: 1 }, startLocation: { row: 3, column: 2 } },
+        { id: 'button-12', type: 'button', size: { rows: 1, columns: 1 }, startLocation: { row: 3, column: 3 } },
+        { id: 'button-13', type: 'button', size: { rows: 1, columns: 1 }, startLocation: { row: 3, column: 4 } },
+        { id: 'button-14', type: 'button', size: { rows: 1, columns: 1 }, startLocation: { row: 4, column: 0 } },
+        { id: 'button-15', type: 'button', size: { rows: 1, columns: 1 }, startLocation: { row: 4, column: 1 } },
+        { id: 'button-16', type: 'button', size: { rows: 1, columns: 1 }, startLocation: { row: 4, column: 2 } },
+        { id: 'button-17', type: 'button', size: { rows: 1, columns: 1 }, startLocation: { row: 4, column: 3 } },
+        { id: 'button-18', type: 'button', size: { rows: 1, columns: 1 }, startLocation: { row: 4, column: 4 } },
+      ];
+
+      const initialActions: ActionsConfig = {
+        actions: {
+          'layer-config': {},
+        },
+      };
+
+      if (window.electronAPI?.macropad) {
+        // Try to load config from device
+        try {
+          const configResult = await window.electronAPI.macropad.getConfig(selectedDevice.id, 'components');
+          if (configResult.success && configResult.data) {
+            setComponents(configResult.data);
+          } else {
+            // Fallback to mock data if config load fails
+            console.warn('Failed to load components, using mock data:', configResult.error);
+            setComponents({ components: mockComponents });
+          }
+          
+          const actionsResult = await window.electronAPI.macropad.getConfig(selectedDevice.id, 'actions');
+          if (actionsResult.success && actionsResult.data) {
+            setActions(actionsResult.data);
+            setOriginalActions(JSON.parse(JSON.stringify(actionsResult.data)));
+          } else {
+            // Fallback to empty actions
+            setActions(initialActions);
+            setOriginalActions(JSON.parse(JSON.stringify(initialActions)));
+          }
+        } catch (err) {
+          console.error('Error loading config, using mock data:', err);
+          // Use mock data on error
+          setComponents({ components: mockComponents });
+          setActions(initialActions);
+          setOriginalActions(JSON.parse(JSON.stringify(initialActions)));
+        }
+      } else {
+        // Development mode - use mock data
         setComponents({ components: mockComponents });
-        const initialActions: ActionsConfig = {
-          actions: {
-            'layer-config': {},
-          },
-        };
         setActions(initialActions);
         setOriginalActions(JSON.parse(JSON.stringify(initialActions))); // Deep copy
       }
@@ -408,6 +442,20 @@ function Macropad() {
     );
   }
 
+  if (error) {
+    return (
+      <div className="flex flex-1 flex-col items-center justify-center">
+        <div className="text-destructive mb-4">{error}</div>
+        <button
+          onClick={loadData}
+          className="px-4 py-2 rounded-md bg-primary text-primary-foreground"
+        >
+          Retry
+        </button>
+      </div>
+    );
+  }
+
   return (
     <MacropadProvider
       pendingChangesCount={pendingChanges.size}
@@ -415,11 +463,6 @@ function Macropad() {
       saving={saving}
     >
       <div className="flex flex-1 flex-col overflow-auto">
-      {error && (
-        <div className="mb-4 rounded-md bg-yellow-500/10 border border-yellow-500/20 p-3">
-          <p className="text-sm text-yellow-600 dark:text-yellow-400">{error}</p>
-        </div>
-      )}
 
       {components && (
         <div className="flex flex-col gap-6">

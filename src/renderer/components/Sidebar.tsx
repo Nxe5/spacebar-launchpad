@@ -10,6 +10,7 @@ function Icon({ name }: { name: string }) {
     upload: '⬆️',
     settings: '⚙️',
     donate: '❤️',
+    logs: '📋',
   };
 
   return <span className="mr-2">{iconMap[name] || '•'}</span>;
@@ -43,7 +44,23 @@ function Sidebar() {
               {item.label}
             </button>
           ))}
-          {sortedNavigation.length === 0 && (
+          
+          {/* Logs tab - only show for serial devices */}
+          {selectedDevice?.capabilities?.serial && (
+            <button
+              onClick={() => setActiveView('logs')}
+              className={`w-full rounded-md px-3 py-2 text-left text-sm transition-colors flex items-center ${
+                activeView === 'logs'
+                  ? 'bg-primary text-primary-foreground'
+                  : 'hover:bg-accent'
+              }`}
+            >
+              <Icon name="logs" />
+              Logs
+            </button>
+          )}
+          
+          {sortedNavigation.length === 0 && !selectedDevice?.capabilities?.serial && (
             <div className="text-center text-xs text-muted-foreground py-2">
               Select a device to view options
             </div>

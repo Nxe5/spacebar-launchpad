@@ -27,6 +27,7 @@ To make your device compatible with Spacebar Launchpad, you need:
 4. **Device Identification** - Firmware must identify itself
 
 **Minimum Requirements:**
+
 - Device must be able to communicate via at least one method (Serial/USB HID/WiFi)
 - Firmware must respond to identification queries
 - Device must have a unique identifier (Vendor ID + Product ID, or serial number pattern)
@@ -40,22 +41,25 @@ The launchpad uses multiple methods to detect and identify devices:
 ### 1. USB Device Detection (Primary)
 
 **How it works:**
+
 - Launchpad scans USB devices using `usb` library
 - Matches devices by Vendor ID (VID) and Product ID (PID)
 - Maps USB device to serial port or HID interface
 
 **Requirements:**
+
 ```json
 {
   "device": {
-    "vendorId": "0x5342",    // Your USB Vendor ID (hex)
-    "productId": "0x4D50",    // Your USB Product ID (hex)
-    "serialPattern": "MP01-[A-Z0-9]{8}"  // Optional: Serial number pattern
+    "vendorId": "0x5342", // Your USB Vendor ID (hex)
+    "productId": "0x4D50", // Your USB Product ID (hex)
+    "serialPattern": "MP01-[A-Z0-9]{8}" // Optional: Serial number pattern
   }
 }
 ```
 
 **Firmware Implementation:**
+
 ```cpp
 // In your firmware (Arduino/ESP32)
 #define USB_VID 0x5342
@@ -66,23 +70,26 @@ The launchpad uses multiple methods to detect and identify devices:
 ### 2. Serial Port Identification (Secondary)
 
 **How it works:**
+
 - Launchpad scans all serial ports
 - Sends identification command to each port
 - Parses device response to match manifest
 
 **Protocol:**
+
 ```
 Client → Device: IDENTIFY\n
 Device → Client: OK:{"name":"Device Name","manufacturer":"Your Company","model":"MODEL-1","version":"1.0.0"}\n
 ```
 
 **Firmware Implementation:**
+
 ```cpp
 void handleSerialCommands() {
   if (Serial.available()) {
     String command = Serial.readStringUntil('\n');
     command.trim();
-    
+
     if (command == "IDENTIFY") {
       // Return device identification JSON
       Serial.println("OK:{\"name\":\"My Device\",\"manufacturer\":\"My Company\",\"model\":\"MODEL-1\",\"version\":\"1.0.0\"}");
@@ -94,11 +101,13 @@ void handleSerialCommands() {
 ### 3. WiFi Discovery (Optional)
 
 **How it works:**
+
 - Device broadcasts mDNS service
 - Launchpad discovers devices on network
 - Matches by service name or device info
 
 **Requirements:**
+
 ```json
 {
   "connection": {
@@ -115,6 +124,7 @@ void handleSerialCommands() {
 ```
 
 **Firmware Implementation:**
+
 ```cpp
 // ESP32 mDNS example
 #include <ESPmDNS.h>
@@ -138,26 +148,27 @@ Every device manifest **must** include:
 {
   "$schema": "https://spacebarlabs.com/schemas/device-manifest-v1.json",
   "manifestVersion": "1.0.0",
-  
+
   "device": {
-    "id": "unique-device-id",           // REQUIRED: Unique identifier (lowercase, hyphens)
-    "name": "Device Display Name",       // REQUIRED: Human-readable name
-    "manufacturer": "Your Company",      // REQUIRED: Manufacturer name
-    "type": "macropad",                  // REQUIRED: Device type
-    "vendorId": "0x5342",                // RECOMMENDED: USB Vendor ID
-    "productId": "0x4D50",               // RECOMMENDED: USB Product ID
-    "serialPattern": "DEV-[A-Z0-9]{8}"  // OPTIONAL: Serial number regex pattern
+    "id": "unique-device-id", // REQUIRED: Unique identifier (lowercase, hyphens)
+    "name": "Device Display Name", // REQUIRED: Human-readable name
+    "manufacturer": "Your Company", // REQUIRED: Manufacturer name
+    "type": "macropad", // REQUIRED: Device type
+    "vendorId": "0x5342", // RECOMMENDED: USB Vendor ID
+    "productId": "0x4D50", // RECOMMENDED: USB Product ID
+    "serialPattern": "DEV-[A-Z0-9]{8}" // OPTIONAL: Serial number regex pattern
   },
-  
+
   "module": {
-    "version": "1.0.0",                  // REQUIRED: Module version
-    "author": "Your Name",                // REQUIRED: Author name
-    "entryPoint": "./index.js"            // REQUIRED: Module entry point
+    "version": "1.0.0", // REQUIRED: Module version
+    "author": "Your Name", // REQUIRED: Author name
+    "entryPoint": "./index.js" // REQUIRED: Module entry point
   },
-  
+
   "connection": {
-    "types": ["serial"],                 // REQUIRED: At least one connection type
-    "serial": {                          // REQUIRED if using serial
+    "types": ["serial"], // REQUIRED: At least one connection type
+    "serial": {
+      // REQUIRED if using serial
       "baudRate": 115200,
       "dataBits": 8,
       "stopBits": 1,
@@ -181,6 +192,7 @@ Every device manifest **must** include:
 ### Device Type Values
 
 Common device types:
+
 - `macropad` - Programmable keyboard/macropad
 - `pentest-player` - Pentesting device with audio
 - `input-device` - Generic input device
@@ -194,6 +206,7 @@ Common device types:
 ### Serial Communication
 
 **Protocol Format:**
+
 ```
 COMMAND:ARGUMENTS\n
 ```
@@ -201,18 +214,21 @@ COMMAND:ARGUMENTS\n
 **Required Commands:**
 
 1. **IDENTIFY** - Device identification
+
    ```
    Client → Device: IDENTIFY\n
    Device → Client: OK:{"name":"...","manufacturer":"...","model":"...","version":"..."}\n
    ```
 
 2. **PING** - Connection test
+
    ```
    Client → Device: PING\n
    Device → Client: OK:PONG\n
    ```
 
 3. **READ_CONFIG:<file>** - Read configuration
+
    ```
    Client → Device: READ_CONFIG:info.json\n
    Device → Client: OK:{...JSON data...}\n
@@ -227,17 +243,19 @@ COMMAND:ARGUMENTS\n
    ```
 
 **Error Responses:**
+
 ```
 Device → Client: ERROR:Error message here\n
 ```
 
 **Firmware Example:**
+
 ```cpp
 void handleSerialCommands() {
   if (Serial.available()) {
     String command = Serial.readStringUntil('\n');
     command.trim();
-    
+
     if (command == "IDENTIFY") {
       Serial.println("OK:{\"name\":\"My Device\",\"manufacturer\":\"My Company\",\"model\":\"MODEL-1\",\"version\":\"1.0.0\"}");
     }
@@ -273,12 +291,13 @@ void handleSerialCommands() {
 ### USB HID Communication
 
 **Requirements:**
+
 ```json
 {
   "connection": {
     "types": ["usb-hid"],
     "usbHid": {
-      "usagePage": 0xFF60,
+      "usagePage": 0xff60,
       "usage": 0x61,
       "reportSize": 64
     }
@@ -287,6 +306,7 @@ void handleSerialCommands() {
 ```
 
 **Protocol:**
+
 - Use HID feature reports for configuration
 - Report ID 0x01 for configuration read/write
 - Report ID 0x02 for device identification
@@ -294,6 +314,7 @@ void handleSerialCommands() {
 ### WiFi/HTTP Communication
 
 **Requirements:**
+
 ```json
 {
   "connection": {
@@ -310,6 +331,7 @@ void handleSerialCommands() {
 ```
 
 **Required Endpoints:**
+
 - `GET /api/info` - Device information
 - `GET /api/config/<type>` - Read configuration
 - `POST /api/config/<type>` - Write configuration
@@ -323,6 +345,7 @@ void handleSerialCommands() {
 Your firmware **must** be able to identify itself when queried. This can be done via:
 
 1. **Serial Command Response**
+
    ```cpp
    if (command == "IDENTIFY") {
      Serial.println("OK:{\"name\":\"Device Name\",\"manufacturer\":\"Company\",\"model\":\"MODEL\",\"version\":\"1.0.0\"}");
@@ -330,6 +353,7 @@ Your firmware **must** be able to identify itself when queried. This can be done
    ```
 
 2. **HTTP Endpoint** (if using WiFi)
+
    ```cpp
    server.on("/api/info", HTTP_GET, [](AsyncWebServerRequest *request) {
      String json = "{\"name\":\"Device Name\",\"manufacturer\":\"Company\",\"model\":\"MODEL\",\"version\":\"1.0.0\"}";
@@ -383,11 +407,11 @@ void handleSerialCommands() {
   if (Serial.available()) {
     String command = Serial.readStringUntil('\n');
     command.trim();
-    
+
     if (command == "IDENTIFY") {
-      String json = "{\"name\":\"" + String(DEVICE_NAME) + 
-                   "\",\"manufacturer\":\"" + String(DEVICE_MANUFACTURER) + 
-                   "\",\"model\":\"" + String(DEVICE_MODEL) + 
+      String json = "{\"name\":\"" + String(DEVICE_NAME) +
+                   "\",\"manufacturer\":\"" + String(DEVICE_MANUFACTURER) +
+                   "\",\"model\":\"" + String(DEVICE_MODEL) +
                    "\",\"version\":\"" + String(FIRMWARE_VERSION) + "\"}";
       Serial.println("OK:" + json);
     }
@@ -403,10 +427,12 @@ void handleSerialCommands() {
 ### Module Structure
 
 Your device module should be placed in:
+
 - **Official devices**: `modules/official/{device-id}/`
 - **Community devices**: `modules/community/{device-id}/`
 
 **Required Files:**
+
 ```
 modules/official/my-device/
 ├── manifest.json          # Device manifest
@@ -425,13 +451,13 @@ module.exports = {
     // Open serial port, connect via WiFi, etc.
     return { success: true, device: deviceInfo };
   },
-  
+
   // Disconnect device
   async disconnect() {
     // Close connections
     return { success: true };
   },
-  
+
   // Get device status
   async getStatus() {
     return {
@@ -440,18 +466,18 @@ module.exports = {
       // ... other status
     };
   },
-  
+
   // Read configuration
   async readConfig(configType) {
     // Read from device
     return { success: true, data: configData };
   },
-  
+
   // Write configuration
   async writeConfig(configType, data) {
     // Write to device
     return { success: true };
-  }
+  },
 };
 ```
 
@@ -490,6 +516,7 @@ export default function DeviceConfig({ device, config, onUpdate }) {
 ### Manual Testing
 
 1. **Device Detection Test**
+
    ```bash
    # Connect device
    # Check launchpad detects it
@@ -497,6 +524,7 @@ export default function DeviceConfig({ device, config, onUpdate }) {
    ```
 
 2. **Identification Test**
+
    ```bash
    # Send IDENTIFY command
    # Verify response matches manifest
@@ -513,6 +541,7 @@ export default function DeviceConfig({ device, config, onUpdate }) {
 ### Validation Tools
 
 The launchpad includes validation:
+
 - Manifest schema validation
 - Device ID uniqueness check
 - Connection protocol validation
@@ -594,6 +623,7 @@ The launchpad includes validation:
 **Problem**: Device doesn't appear in launchpad
 
 **Solutions**:
+
 1. Check USB Vendor/Product IDs match manifest
 2. Verify serial port is accessible
 3. Test IDENTIFY command manually
@@ -604,6 +634,7 @@ The launchpad includes validation:
 **Problem**: Device detected but not recognized
 
 **Solutions**:
+
 1. Verify manufacturer/model names match exactly
 2. Check device ID is correct
 3. Ensure manifest is in correct location
@@ -614,6 +645,7 @@ The launchpad includes validation:
 **Problem**: Can't connect to device
 
 **Solutions**:
+
 1. Verify baud rate matches
 2. Check serial port permissions
 3. Test with serial monitor first
@@ -624,6 +656,7 @@ The launchpad includes validation:
 **Problem**: Can't read/write configuration
 
 **Solutions**:
+
 1. Verify filesystem is initialized
 2. Check file paths are correct
 3. Validate JSON format
@@ -643,6 +676,7 @@ The launchpad includes validation:
 ## Support
 
 For questions or issues:
+
 - GitHub Issues: [Your Repository]
 - Documentation: `docs/`
 - Community: [Your Community Link]
@@ -652,4 +686,3 @@ For questions or issues:
 ## Version History
 
 - **v1.0.0** (2024-01-XX) - Initial guide
-

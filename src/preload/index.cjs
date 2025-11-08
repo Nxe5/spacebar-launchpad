@@ -54,6 +54,12 @@ const electronAPI = {
   onDeviceDisconnected: (callback) => {
     ipcRenderer.on('device:disconnected', (_event, deviceId) => callback(deviceId));
   },
+  onLog: (callback) => {
+    ipcRenderer.on('macropad:log', (_event, logLine) => callback(logLine));
+  },
+  
+  // Utilities
+  openExternal: (url) => ipcRenderer.invoke('openExternal', url),
   
   // Macropad API
   macropad: {
@@ -77,10 +83,30 @@ const electronAPI = {
     getSystemStatus: (deviceIP) => ipcRenderer.invoke('macropad:getSystemStatus', deviceIP),
     restoreConfig: (deviceIP, configType) => ipcRenderer.invoke('macropad:restoreConfig', deviceIP, configType),
     reboot: (deviceIP) => ipcRenderer.invoke('macropad:reboot', deviceIP),
+    
+    // Serial-specific commands (CH9102F/CP2102N)
+    reset: (deviceId) => ipcRenderer.invoke('macropad:reset', deviceId),
+    enterBootMode: (deviceId) => ipcRenderer.invoke('macropad:enterBootMode', deviceId),
+    
+    // Logs
+    startLogs: (deviceId) => ipcRenderer.invoke('macropad:startLogs', deviceId),
+    stopLogs: (deviceId) => ipcRenderer.invoke('macropad:stopLogs', deviceId),
+    
+    // Serial commands
+    sendSerialCommand: (deviceId, command) => ipcRenderer.invoke('macropad:sendSerialCommand', deviceId, command),
+    setBaudRate: (deviceId, baudRate) => ipcRenderer.invoke('macropad:setBaudRate', deviceId, baudRate),
+    
+    // Port management
+    listSerialPorts: () => ipcRenderer.invoke('macropad:listSerialPorts'),
+    assignSerialPort: (deviceId, portPath) => ipcRenderer.invoke('macropad:assignSerialPort', deviceId, portPath),
   },
 };
 
 console.log('[Preload] Exposing electronAPI to window');
+console.log('[Preload] electronAPI.macropad keys:', Object.keys(electronAPI.macropad || {}));
 contextBridge.exposeInMainWorld('electronAPI', electronAPI);
 console.log('[Preload] electronAPI exposed successfully');
+console.log('[Preload] electronAPI.macropad.listSerialPorts available:', typeof electronAPI.macropad.listSerialPorts);
+
+// No exports - this is a preload script, not a module
 

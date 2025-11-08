@@ -12,6 +12,7 @@ import Lighting from './pages/Lighting';
 import KeyBinding from './pages/KeyBinding';
 import Macropad from './pages/Macropad';
 import RawConfig from './pages/RawConfig';
+import Logs from './pages/Logs';
 
 function MainContent() {
   const { selectedDevice, activeView, navigation } = useAppStore();
@@ -46,7 +47,7 @@ function MainContent() {
   // Get the current navigation item details
   const currentNavItem = navigation.find((item) => item.id === activeView);
   const navLabel = currentNavItem?.label || activeView;
-  const isRoutedView = ['applications', 'music', 'firmware', 'data', 'pentesting', 'wifi', 'bluetooth', 'macropad', 'macros', 'lighting', 'keybinding', 'raw-config'].includes(activeView);
+  const isRoutedView = ['applications', 'music', 'firmware', 'data', 'pentesting', 'wifi', 'bluetooth', 'macropad', 'macros', 'lighting', 'keybinding', 'raw-config', 'logs'].includes(activeView);
 
   // Render device-specific component based on active view
   // For now, show a placeholder with device info
@@ -65,6 +66,8 @@ function MainContent() {
                 ? 'Firmware'
                 : activeView === 'lighting'
                 ? 'Lighting'
+                : activeView === 'logs'
+                ? 'Logs'
                 : selectedDevice.name}
             </h1>
             <p className="text-sm text-muted-foreground mt-1">
@@ -78,6 +81,8 @@ function MainContent() {
                 ? 'Check for updates or upload custom firmware'
                 : activeView === 'lighting'
                 ? 'Configure RGB lighting for each key'
+                : activeView === 'logs'
+                ? 'View device boot logs and serial output'
                 : `${selectedDevice.type} • ${selectedDevice.connected ? 'Connected' : 'Simulated Mode'}`}
             </p>
             </div>
@@ -260,6 +265,7 @@ function MainContent() {
         {activeView === 'lighting' && <Lighting />}
         {activeView === 'keybinding' && <KeyBinding />}
         {activeView === 'raw-config' && <RawConfig />}
+        {activeView === 'logs' && <Logs />}
 
       {/* Overlay to close help when clicking outside */}
       {showMacroHelp && (

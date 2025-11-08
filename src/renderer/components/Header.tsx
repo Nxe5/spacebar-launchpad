@@ -2,8 +2,12 @@ import React from 'react';
 import { useAppStore } from '../store/appStore';
 
 function Header() {
-  const { selectedDevice, connectedDevices, refreshDevices } = useAppStore();
+  const { selectedDevice, connectedDevices, refreshDevices, setSelectedDevice } = useAppStore();
   const [isRefreshing, setIsRefreshing] = React.useState(false);
+  const [showPortAssignment, setShowPortAssignment] = React.useState(false);
+  const [availablePorts, setAvailablePorts] = React.useState<Array<{ path: string; manufacturer?: string }>>([]);
+  const [loadingPorts, setLoadingPorts] = React.useState(false);
+  const [portError, setPortError] = React.useState<string | null>(null);
 
   // Debug: Log devices when they change
   React.useEffect(() => {
@@ -12,11 +16,97 @@ function Header() {
     console.log('[Header] Device count:', connectedDevices.length);
     console.log('[Header] Devices:', connectedDevices);
     connectedDevices.forEach((device, index) => {
-      console.log(`[Header]   ${index + 1}. ${device.name} (${device.id})`);
+      console.log(`[Header]   ${index + 1}. ${device.name} (${device.id}) - Port: ${device.serialPort || 'N/A'} - Connected: ${device.connected}`);
     });
     console.log('[Header] Selected device:', selectedDevice?.name || 'None');
     console.log('[Header] ========================================');
   }, [connectedDevices, selectedDevice]);
+
+  const loadAvailablePorts = async () => {
+    // Debug: Check what's available
+    console.log('[Header] window.electronAPI available:', !!window.electronAPI);
+    console.log('[Header] window.electronAPI.macropad available:', !!window.electronAPI?.macropad);
+    if (window.electronAPI?.macropad) {
+      console.log('[Header] macropad keys:', Object.keys(window.electronAPI.macropad));
+      console.log('[Header] listSerialPorts type:', typeof window.electronAPI.macropad.listSerialPorts);
+    }
+    
+    if (!window.electronAPI?.macropad?.listSerialPorts) {
+      const errorMsg = 'electronAPI.macropad.listSerialPorts not available';
+      console.error('[Header]', errorMsg);
+      console.error('[Header] electronAPI structure:', {
+        hasElectronAPI: !!window.electronAPI,
+        hasMacropad: !!window.electronAPI?.macropad,
+        macropadKeys: window.electronAPI?.macropad ? Object.keys(window.electronAPI.macropad) : [],
+      });
+      setPortError(errorMsg);
+      return;
+    }
+    setLoadingPorts(true);
+    setPortError(null);
+    try {
+      console.log('[Header] Requesting serial ports...');
+      const result = await window.electronAPI.macropad.listSerialPorts();
+      console.log('[Header] Serial ports result:', result);
+      if (result.success) {
+        console.log(`[Header] Received ${result.ports?.length || 0} ports:`, result.ports);
+        setAvailablePorts(result.ports || []);
+        setPortError(null);
+      } else {
+        const errorMsg = result.error || 'Unknown error';
+        console.error('[Header] Failed to list serial ports:', errorMsg);
+        setPortError(errorMsg);
+      }
+    } catch (error) {
+      const errorMsg = error instanceof Error ? error.message : 'Unknown error';
+      console.error('[Header] Error loading serial ports:', error);
+      setPortError(errorMsg);
+    } finally {
+      setLoadingPorts(false);
+    }
+  };
+
+  const handleAssignPort = async (portPath: string) => {
+    if (!selectedDevice || !window.electronAPI?.macropad?.assignSerialPort) return;
+    
+    try {
+      const result = await window.electronAPI.macropad.assignSerialPort(selectedDevice.id, portPath);
+      if (result.success && result.device) {
+        // Create updated device with port assignment
+        const updatedDevice = {
+          ...selectedDevice,
+          serialPort: portPath,
+          connected: true,
+          capabilities: { ...selectedDevice.capabilities, serial: true },
+          manifest: selectedDevice.manifest, // Preserve manifest
+        };
+        
+        // Update the device in the store first
+        setSelectedDevice(updatedDevice);
+        setShowPortAssignment(false);
+        
+        // Then refresh devices to update the list (this will merge with the updated device)
+        await refreshDevices();
+        
+        // Re-select the device after refresh to ensure it's still selected
+        const state = useAppStore.getState();
+        const refreshedDevice = state.connectedDevices.find(d => d.id === selectedDevice.id);
+        if (refreshedDevice) {
+          setSelectedDevice({
+            ...refreshedDevice,
+            serialPort: portPath,
+            connected: true,
+            capabilities: { ...refreshedDevice.capabilities, serial: true },
+          });
+        }
+      } else {
+        alert(`Failed to assign port: ${result.error || 'Unknown error'}`);
+      }
+    } catch (error) {
+      console.error('Error assigning port:', error);
+      alert(`Error: ${error instanceof Error ? error.message : 'Unknown error'}`);
+    }
+  };
 
   return (
     <header className="flex h-16 items-center justify-between border-b border-border px-6">
@@ -94,6 +184,18 @@ function Header() {
         </div>
 
         <div className="flex items-center gap-2">
+          {selectedDevice && !selectedDevice.connected && selectedDevice.capabilities?.serial && (
+            <button
+              onClick={() => {
+                setShowPortAssignment(true);
+                loadAvailablePorts();
+              }}
+              className="text-xs px-2 py-1 rounded border border-border bg-background hover:bg-muted"
+              title="Assign serial port"
+            >
+              Assign Port
+            </button>
+          )}
           <div
             className={`h-2 w-2 rounded-full ${
               selectedDevice?.connected ? 'bg-green-500' : selectedDevice ? 'bg-yellow-500' : 'bg-gray-500'
@@ -107,6 +209,62 @@ function Header() {
               : 'Disconnected'}
           </span>
         </div>
+        
+        {/* Port Assignment Modal */}
+        {showPortAssignment && (
+          <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
+            <div className="bg-card border border-border rounded-lg p-6 max-w-md w-full mx-4">
+              <h3 className="text-lg font-semibold mb-4">Assign Serial Port to {selectedDevice?.name}</h3>
+              
+              {loadingPorts ? (
+                <div className="text-center py-4">Loading ports...</div>
+              ) : availablePorts.length === 0 ? (
+                <div className="text-center py-4">
+                  <div className="text-muted-foreground mb-2">
+                    {portError ? (
+                      <div>
+                        <div className="text-red-500 mb-2">Error: {portError}</div>
+                        <div className="text-xs text-muted-foreground">Check the Electron console for details</div>
+                      </div>
+                    ) : (
+                      'No serial ports found'
+                    )}
+                  </div>
+                  <button
+                    onClick={loadAvailablePorts}
+                    className="text-xs px-3 py-1 rounded border border-border bg-background hover:bg-muted mt-2"
+                  >
+                    Retry
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-2 max-h-64 overflow-y-auto">
+                  {availablePorts.map((port) => (
+                    <button
+                      key={port.path}
+                      onClick={() => handleAssignPort(port.path)}
+                      className="w-full text-left px-3 py-2 rounded border border-border hover:bg-muted transition-colors"
+                    >
+                      <div className="font-medium">{port.path}</div>
+                      {port.manufacturer && (
+                        <div className="text-xs text-muted-foreground">{port.manufacturer}</div>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              )}
+              
+              <div className="mt-4 flex justify-end">
+                <button
+                  onClick={() => setShowPortAssignment(false)}
+                  className="px-4 py-2 rounded border border-border hover:bg-muted"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </header>
   );

@@ -2,6 +2,8 @@
 
 A minimalistic, modular Electron application serving as a unified control center for Spacebar Labs hardware ecosystem.
 
+> **📘 Firmware Developers**: See [FIRMWARE_COMPATIBILITY_GUIDE.md](./FIRMWARE_COMPATIBILITY_GUIDE.md) for complete instructions on making your firmware compatible with the launchpad.
+
 ## Architecture
 
 This application follows a modular architecture where each device is represented by a self-contained module with a manifest file that describes its capabilities, requirements, and interface.
