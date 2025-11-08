@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { useAppStore } from '../../store/appStore';
 import type { LedsConfig } from '../../../shared/types/macropad';
 
@@ -15,74 +15,130 @@ function Lighting() {
   const [pressedIntensity, setPressedIntensity] = useState<number>(10);
   const [pendingChanges, setPendingChanges] = useState<Set<string>>(new Set());
 
-  // Serial communication will be handled via device connection
-
-  useEffect(() => {
-    if (selectedDevice?.id === 'mp-01') {
-      loadLightingConfig();
-    }
-  }, [selectedDevice]);
+  // Removed auto-loading - user must click "Load" button to retrieve data
 
   const loadLightingConfig = async () => {
-    setLoading(true);
-    setError(null);
+    // Always set up default config FIRST (synchronously) before any async operations
+    const defaultConfig: LedsConfig = {
+      leds: {
+        config: [
+          // Only buttons get LEDs (match Macropad naming)
+          ...[
+            'button-1',
+            'button-2',
+            'button-3',
+            'button-4',
+            'button-5',
+            'button-6',
+            'button-7',
+            'button-8',
+            'button-9',
+            'button-10',
+            'button-11',
+            'button-12',
+            'button-13',
+            'button-14',
+            'button-15',
+            'button-16',
+            'button-17',
+            'button-18',
+          ].map(id => ({
+            id,
+            layers: {
+              default: {
+                // default colors
+                normal: { r: 51, g: 51, b: 51 },
+                pressed: { r: 200, g: 200, b: 200 },
+                // optional intensities (0-255)
+                normalIntensity: 10,
+                pressedIntensity: 10,
+              } as any,
+            },
+          })),
+        ],
+      },
+    };
+
+    // CRITICAL: Set default config IMMEDIATELY (synchronously) before any async operations
+    // This ensures UI never goes blank, even if errors occur
+    setLedsConfig(defaultConfig);
+    setOriginalLedsConfig(JSON.parse(JSON.stringify(defaultConfig)));
+    setError(null); // Clear any previous errors
+    setLoading(true); // Set loading after data is set
 
     try {
       // Check if device is connected
       if (!selectedDevice?.connected || !selectedDevice?.serialPort) {
-        setError('Device not connected. Please assign a serial port in the header.');
+        // Device not connected - keep default config, don't show error
         setLoading(false);
         return;
       }
-
-      // Always set up default config first (as fallback)
-      const defaultConfig: LedsConfig = {
-        leds: {
-          config: [
-            // Only buttons get LEDs (match Macropad naming)
-            ...['button-1','button-2','button-3','button-4','button-5','button-6','button-7','button-8','button-9','button-10','button-11','button-12','button-13','button-14','button-15','button-16','button-17','button-18'].map((id) => ({
-              id,
-              layers: {
-                default: {
-                  // default colors
-                  normal: { r: 51, g: 51, b: 51 },
-                  pressed: { r: 200, g: 200, b: 200 },
-                  // optional intensities (0-255)
-                  normalIntensity: 10,
-                  pressedIntensity: 10,
-                } as any,
-              },
-            })),
-          ],
-        },
-      };
 
       if (window.electronAPI?.macropad) {
         // Try to load config from device
         try {
           const result = await window.electronAPI.macropad.getConfig(selectedDevice.id, 'leds');
           if (result.success && result.data) {
-            setLedsConfig(result.data);
-            setOriginalLedsConfig(JSON.parse(JSON.stringify(result.data))); // Deep copy
+            // Transform device format to component format
+            const deviceLeds = result.data;
+            const transformedConfig: LedsConfig = {
+              leds: {
+                config: [],
+              },
+            };
+
+            // Device format: { leds: { config: [{ id, button_id, color: {r,g,b}, pressed_color: {r,g,b}, brightness, ... }] } }
+            // Component format: { leds: { config: [{ id, layers: { default: { normal: {r,g,b}, pressed: {r,g,b}, normalIntensity, pressedIntensity } } }] } }
+            if (deviceLeds.leds?.config && Array.isArray(deviceLeds.leds.config)) {
+              const layerName = deviceLeds.leds['layer-name'] || 'default';
+
+              // Set the selected layer to the active layer from device
+              if (deviceLeds.leds['layer-name']) {
+                setSelectedLayer(deviceLeds.leds['layer-name']);
+              }
+
+              transformedConfig.leds.config = deviceLeds.leds.config.map((led: any) => {
+                // Use button_id if available (it's already in format "button-1"), otherwise use id
+                const ledId = led.button_id || led.id;
+
+                return {
+                  id: ledId,
+                  layers: {
+                    [layerName]: {
+                      normal: led.color || { r: 0, g: 0, b: 0 },
+                      pressed: led.pressed_color || { r: 255, g: 255, b: 255 },
+                      normalIntensity: led.brightness
+                        ? Math.round((led.brightness / 255) * 10)
+                        : 10,
+                      pressedIntensity: led.brightness
+                        ? Math.round((led.brightness / 255) * 10)
+                        : 10,
+                    } as any,
+                  },
+                };
+              });
+            } else if (deviceLeds.leds?.config) {
+              // Fallback: if it's already in the expected format, use it directly
+              transformedConfig.leds.config = deviceLeds.leds.config;
+            }
+
+            setLedsConfig(transformedConfig);
+            setOriginalLedsConfig(JSON.parse(JSON.stringify(transformedConfig))); // Deep copy
           } else {
             // Fallback to default config if load fails
             console.warn('Failed to load lighting config, using default:', result.error);
-            setLedsConfig(defaultConfig);
-            setOriginalLedsConfig(JSON.parse(JSON.stringify(defaultConfig))); // Deep copy
+            // Keep default config already set
           }
         } catch (err) {
           console.error('Error loading lighting config, using default:', err);
-          // Use default config on error
-          setLedsConfig(defaultConfig);
-          setOriginalLedsConfig(JSON.parse(JSON.stringify(defaultConfig))); // Deep copy
+          // Keep default config already set - don't set error state to avoid blank screen
         }
-      } else {
-        // Development mode (no Electron API) – use placeholder data
-        setLedsConfig(defaultConfig);
-        setOriginalLedsConfig(JSON.parse(JSON.stringify(defaultConfig))); // Deep copy
       }
+      // If no Electron API, default config is already set
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unknown error');
+      console.error('Unexpected error in loadLightingConfig:', err);
+      // Keep default config already set - don't set error state to avoid blank screen
+      // Only log the error, don't show it to user since we have fallback data
     } finally {
       setLoading(false);
     }
@@ -97,7 +153,11 @@ function Lighting() {
     try {
       if (window.electronAPI?.macropad) {
         // TODO: Replace with serial communication using device ID
-        const result = await window.electronAPI.macropad.updateConfig(selectedDevice?.id || '', 'leds', ledsConfig);
+        const result = await window.electronAPI.macropad.updateConfig(
+          selectedDevice?.id || '',
+          'leds',
+          ledsConfig
+        );
         if (result.success) {
           // Update original config to match current
           setOriginalLedsConfig(JSON.parse(JSON.stringify(ledsConfig)));
@@ -117,12 +177,17 @@ function Lighting() {
     }
   };
 
-  const updateLEDColor = (ledId: string, layer: string, state: 'normal' | 'pressed', color: { r: number; g: number; b: number }) => {
+  const updateLEDColor = (
+    ledId: string,
+    layer: string,
+    state: 'normal' | 'pressed',
+    color: { r: number; g: number; b: number }
+  ) => {
     if (!ledsConfig) return;
 
     const updatedConfig = { ...ledsConfig };
-    const led = updatedConfig.leds.config.find((l) => l.id === ledId);
-    
+    const led = updatedConfig.leds.config.find(l => l.id === ledId);
+
     if (led) {
       if (!led.layers[layer]) {
         led.layers[layer] = {
@@ -135,20 +200,21 @@ function Lighting() {
 
       (led.layers[layer] as any)[state] = color;
       setLedsConfig(updatedConfig);
-      
+
       // Track as pending change
-      setPendingChanges((prev) => new Set(prev).add(ledId));
+      setPendingChanges(prev => new Set(prev).add(ledId));
     }
   };
 
   const getLEDColor = (ledId: string, layer: string, state: 'normal' | 'pressed'): string => {
     if (!ledsConfig) return '#000000';
-    
-    const led = ledsConfig.leds.config.find((l) => l.id === ledId);
+
+    const led = ledsConfig.leds.config.find(l => l.id === ledId);
     if (led && led.layers[layer]) {
       const layerObj: any = led.layers[layer];
       const color = layerObj[state];
-      const intensity = state === 'normal' ? (layerObj.normalIntensity ?? 10) : (layerObj.pressedIntensity ?? 10);
+      const intensity =
+        state === 'normal' ? (layerObj.normalIntensity ?? 10) : (layerObj.pressedIntensity ?? 10);
       const scale = Math.max(1, Math.min(10, intensity)) / 10;
       const r = Math.round(color.r * scale);
       const g = Math.round(color.g * scale);
@@ -167,18 +233,29 @@ function Lighting() {
     return `#${((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1)}`;
   };
 
-  const updateIntensity = (ledId: string, layer: string, state: 'normal' | 'pressed', value: number) => {
+  const updateIntensity = (
+    ledId: string,
+    layer: string,
+    state: 'normal' | 'pressed',
+    value: number
+  ) => {
     if (!ledsConfig) return;
     const updated = { ...ledsConfig } as any;
     const led = updated.leds.config.find((l: any) => l.id === ledId);
     if (!led) return;
-    if (!led.layers[layer]) led.layers[layer] = { normal: { r:0,g:0,b:0 }, pressed: { r:0,g:0,b:0 }, normalIntensity: 10, pressedIntensity: 10 };
+    if (!led.layers[layer])
+      led.layers[layer] = {
+        normal: { r: 0, g: 0, b: 0 },
+        pressed: { r: 0, g: 0, b: 0 },
+        normalIntensity: 10,
+        pressedIntensity: 10,
+      };
     if (state === 'normal') led.layers[layer].normalIntensity = value;
     else led.layers[layer].pressedIntensity = value;
     setLedsConfig(updated);
-    
+
     // Track as pending change
-    setPendingChanges((prev) => new Set(prev).add(ledId));
+    setPendingChanges(prev => new Set(prev).add(ledId));
   };
 
   // Macropad grid layout - matches Macropad.tsx exactly
@@ -186,7 +263,7 @@ function Lighting() {
   // Button-2 (row 2, col 4), Button-3 (row 2, col 5), Buttons 4-18 (rows 3-5, left to right)
   const GRID_ROWS = 5;
   const GRID_COLS = 5;
-  
+
   const gridComponents = [
     { id: 'display-1', type: 'display', row: 1, col: 1, rowSpan: 2, colSpan: 3 },
     { id: 'button-1', type: 'button', row: 1, col: 4, rowSpan: 1, colSpan: 1 }, // Left of encoder
@@ -215,14 +292,38 @@ function Lighting() {
 
   // Get unique layers from all LEDs
   const availableLayers = ledsConfig
-    ? Array.from(
-        new Set(
-          ledsConfig.leds.config.flatMap((led) => Object.keys(led.layers))
-        )
-      )
+    ? Array.from(new Set(ledsConfig.leds.config.flatMap(led => Object.keys(led.layers))))
     : [];
 
-  if (loading) {
+  // Show load button if data hasn't been loaded yet
+  if (!ledsConfig && !loading && !error) {
+    return (
+      <div className="flex flex-1 flex-col items-center justify-center gap-4">
+        <div className="text-muted-foreground text-center">
+          <p className="mb-2">
+            Click "Load Configuration" to retrieve lighting data from the device.
+          </p>
+          <p className="text-sm">This prevents unnecessary serial communication.</p>
+        </div>
+        <button
+          onClick={loadLightingConfig}
+          disabled={!selectedDevice?.connected || !selectedDevice?.serialPort}
+          className="px-6 py-3 rounded-md bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          Load Configuration
+        </button>
+        {(!selectedDevice?.connected || !selectedDevice?.serialPort) && (
+          <p className="text-sm text-muted-foreground">
+            Device must be connected to load configuration.
+          </p>
+        )}
+      </div>
+    );
+  }
+
+  // Don't show loading screen if we have data - show data with loading overlay instead
+  // This prevents blank screens during loading
+  if (loading && !ledsConfig) {
     return (
       <div className="flex flex-1 items-center justify-center">
         <div className="text-muted-foreground">Loading lighting configuration...</div>
@@ -230,7 +331,9 @@ function Lighting() {
     );
   }
 
-  if (error) {
+  // Only show error screen if we don't have any data to display
+  // If we have ledsConfig, show it even if there was an error
+  if (error && !ledsConfig) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center">
         <div className="text-destructive mb-4">{error}</div>
@@ -253,19 +356,21 @@ function Lighting() {
           {/* Layer Selection */}
           {availableLayers.filter(layer => layer !== 'default').length > 0 && (
             <div className="mb-6 flex gap-2">
-              {availableLayers.filter(layer => layer !== 'default').map((layer) => (
-                <button
-                  key={layer}
-                  onClick={() => setSelectedLayer(layer)}
-                  className={`px-4 py-2 rounded-md ${
-                    selectedLayer === layer
-                      ? 'bg-primary text-primary-foreground'
-                      : 'bg-muted hover:bg-muted/80'
-                  }`}
-                >
-                  {layer}
-                </button>
-              ))}
+              {availableLayers
+                .filter(layer => layer !== 'default')
+                .map(layer => (
+                  <button
+                    key={layer}
+                    onClick={() => setSelectedLayer(layer)}
+                    className={`px-4 py-2 rounded-md ${
+                      selectedLayer === layer
+                        ? 'bg-primary text-primary-foreground'
+                        : 'bg-muted hover:bg-muted/80'
+                    }`}
+                  >
+                    {layer}
+                  </button>
+                ))}
             </div>
           )}
 
@@ -279,12 +384,16 @@ function Lighting() {
                   gridTemplateColumns: `repeat(${GRID_COLS}, 40px)`,
                 }}
               >
-                {gridComponents.map((comp) => {
+                {gridComponents.map(comp => {
                   const isButton = comp.type === 'button';
                   const isSelected = selectedLED === comp.id;
-                  const previewNormal = isButton ? getLEDColor(comp.id, selectedLayer, 'normal') : 'transparent';
-                  const previewPressed = isButton ? getLEDColor(comp.id, selectedLayer, 'pressed') : 'transparent';
-                  
+                  const previewNormal = isButton
+                    ? getLEDColor(comp.id, selectedLayer, 'normal')
+                    : 'transparent';
+                  const previewPressed = isButton
+                    ? getLEDColor(comp.id, selectedLayer, 'pressed')
+                    : 'transparent';
+
                   return (
                     <div
                       key={comp.id}
@@ -301,7 +410,9 @@ function Lighting() {
                         if (!isButton) return;
                         setSelectedLED(comp.id);
                         // Initialize intensity UI from config
-                        const led = (ledsConfig as any)?.leds?.config?.find((l: any) => l.id === comp.id);
+                        const led = (ledsConfig as any)?.leds?.config?.find(
+                          (l: any) => l.id === comp.id
+                        );
                         const layerObj = led?.layers?.[selectedLayer];
                         setNormalIntensity(layerObj?.normalIntensity ?? 10);
                         setPressedIntensity(layerObj?.pressedIntensity ?? 10);
@@ -328,12 +439,12 @@ function Lighting() {
                           {/* Color dots for normal and pressed colors - only on buttons */}
                           {isButton && (
                             <>
-                              <div 
+                              <div
                                 className="absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full border border-border/50"
                                 style={{ backgroundColor: previewNormal }}
                                 title="Normal color"
                               />
-                              <div 
+                              <div
                                 className="absolute bottom-0.5 right-0.5 w-1.5 h-1.5 rounded-full border border-border/50"
                                 style={{ backgroundColor: previewPressed }}
                                 title="Pressed color"
@@ -353,89 +464,92 @@ function Lighting() {
           {selectedLED && (
             <div className="mb-6 flex justify-center">
               <div className="rounded border border-border bg-card p-3 inline-block w-[500px]">
-              <div className="flex flex-col gap-3">
-                <div className="flex items-center gap-2">
-                  <div className="w-8 h-8 rounded-full overflow-hidden cursor-pointer border-2 border-blue-400 flex-shrink-0">
-                    <input
-                      type="color"
-                      value={rgbToHex(getLEDColor(selectedLED, selectedLayer, 'normal'))}
-                      onChange={(e) => {
-                        const hex = e.target.value;
-                        const r = parseInt(hex.slice(1, 3), 16);
-                        const g = parseInt(hex.slice(3, 5), 16);
-                        const b = parseInt(hex.slice(5, 7), 16);
-                        updateLEDColor(selectedLED, selectedLayer, 'normal', { r, g, b });
-                      }}
-                      className="w-full h-full cursor-pointer border-0 appearance-none"
-                      style={{ 
-                        backgroundColor: getLEDColor(selectedLED, selectedLayer, 'normal'),
-                        WebkitAppearance: 'none',
-                        MozAppearance: 'none',
-                      }}
-                    />
+                <div className="flex flex-col gap-3">
+                  <div className="flex items-center gap-2">
+                    <div className="w-8 h-8 rounded-full overflow-hidden cursor-pointer border-2 border-blue-400 flex-shrink-0">
+                      <input
+                        type="color"
+                        value={rgbToHex(getLEDColor(selectedLED, selectedLayer, 'normal'))}
+                        onChange={e => {
+                          const hex = e.target.value;
+                          const r = parseInt(hex.slice(1, 3), 16);
+                          const g = parseInt(hex.slice(3, 5), 16);
+                          const b = parseInt(hex.slice(5, 7), 16);
+                          updateLEDColor(selectedLED, selectedLayer, 'normal', { r, g, b });
+                        }}
+                        className="w-full h-full cursor-pointer border-0 appearance-none"
+                        style={{
+                          backgroundColor: getLEDColor(selectedLED, selectedLayer, 'normal'),
+                          WebkitAppearance: 'none',
+                          MozAppearance: 'none',
+                        }}
+                      />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="text-xs text-muted-foreground mb-0.5">Normal</div>
+                      <input
+                        type="range"
+                        min={1}
+                        max={10}
+                        value={normalIntensity}
+                        onChange={e => {
+                          const val = Number(e.target.value);
+                          setNormalIntensity(val);
+                          updateIntensity(selectedLED, selectedLayer, 'normal', val);
+                        }}
+                        className="w-full h-1"
+                      />
+                      <div className="text-xs text-muted-foreground mt-0.5">
+                        {normalIntensity}/10
+                      </div>
+                    </div>
                   </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="text-xs text-muted-foreground mb-0.5">Normal</div>
-                    <input
-                      type="range"
-                      min={1}
-                      max={10}
-                      value={normalIntensity}
-                      onChange={(e) => {
-                        const val = Number(e.target.value);
-                        setNormalIntensity(val);
-                        updateIntensity(selectedLED, selectedLayer, 'normal', val);
-                      }}
-                      className="w-full h-1"
-                    />
-                    <div className="text-xs text-muted-foreground mt-0.5">{normalIntensity}/10</div>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2">
-                  <div className="w-8 h-8 rounded-full overflow-hidden cursor-pointer border-2 border-blue-400 flex-shrink-0">
-                    <input
-                      type="color"
-                      value={rgbToHex(getLEDColor(selectedLED, selectedLayer, 'pressed'))}
-                      onChange={(e) => {
-                        const hex = e.target.value;
-                        const r = parseInt(hex.slice(1, 3), 16);
-                        const g = parseInt(hex.slice(3, 5), 16);
-                        const b = parseInt(hex.slice(5, 7), 16);
-                        updateLEDColor(selectedLED, selectedLayer, 'pressed', { r, g, b });
-                      }}
-                      className="w-full h-full cursor-pointer border-0 appearance-none"
-                      style={{ 
-                        backgroundColor: getLEDColor(selectedLED, selectedLayer, 'pressed'),
-                        WebkitAppearance: 'none',
-                        MozAppearance: 'none',
-                      }}
-                    />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="text-xs text-muted-foreground mb-0.5">Pressed</div>
-                    <input
-                      type="range"
-                      min={1}
-                      max={10}
-                      value={pressedIntensity}
-                      onChange={(e) => {
-                        const val = Number(e.target.value);
-                        setPressedIntensity(val);
-                        updateIntensity(selectedLED, selectedLayer, 'pressed', val);
-                      }}
-                      className="w-full h-1"
-                    />
-                    <div className="text-xs text-muted-foreground mt-0.5">{pressedIntensity}/10</div>
+                  <div className="flex items-center gap-2">
+                    <div className="w-8 h-8 rounded-full overflow-hidden cursor-pointer border-2 border-blue-400 flex-shrink-0">
+                      <input
+                        type="color"
+                        value={rgbToHex(getLEDColor(selectedLED, selectedLayer, 'pressed'))}
+                        onChange={e => {
+                          const hex = e.target.value;
+                          const r = parseInt(hex.slice(1, 3), 16);
+                          const g = parseInt(hex.slice(3, 5), 16);
+                          const b = parseInt(hex.slice(5, 7), 16);
+                          updateLEDColor(selectedLED, selectedLayer, 'pressed', { r, g, b });
+                        }}
+                        className="w-full h-full cursor-pointer border-0 appearance-none"
+                        style={{
+                          backgroundColor: getLEDColor(selectedLED, selectedLayer, 'pressed'),
+                          WebkitAppearance: 'none',
+                          MozAppearance: 'none',
+                        }}
+                      />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="text-xs text-muted-foreground mb-0.5">Pressed</div>
+                      <input
+                        type="range"
+                        min={1}
+                        max={10}
+                        value={pressedIntensity}
+                        onChange={e => {
+                          const val = Number(e.target.value);
+                          setPressedIntensity(val);
+                          updateIntensity(selectedLED, selectedLayer, 'pressed', val);
+                        }}
+                        className="w-full h-1"
+                      />
+                      <div className="text-xs text-muted-foreground mt-0.5">
+                        {pressedIntensity}/10
+                      </div>
+                    </div>
                   </div>
                 </div>
               </div>
             </div>
-            </div>
           )}
-
         </>
       )}
-      
+
       {/* Save Config Button - Far Right of Screen */}
       <div className="fixed right-6 bottom-6 z-50">
         <button

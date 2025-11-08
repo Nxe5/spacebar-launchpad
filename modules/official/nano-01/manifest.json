@@ -6,8 +6,8 @@
     "id": "nano-01",
     "name": "Nano-01 Macropad",
     "manufacturer": "Spacebar Labs",
-    "productId": "0x4E30",
-    "vendorId": "0x5342",
+    "productId": 20016,
+    "vendorId": 21314,
     "serialPattern": "NANO-[A-Z0-9]{8}",
     "type": "macropad",
     "category": "input-device",
@@ -32,8 +32,8 @@
       "autoDetect": true
     },
     "usbHid": {
-      "usagePage": 0xFF60,
-      "usage": 0x61,
+      "usagePage": 65376,
+      "usage": 97,
       "reportSize": 64
     },
     "protocol": {

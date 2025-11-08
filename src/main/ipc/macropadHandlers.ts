@@ -71,6 +71,25 @@ function isSerialDevice(device: MacropadDevice | string): boolean {
 }
 
 /**
+ * Get serial port path for a device ID
+ * Checks portAssignments first, then falls back to checking if deviceId is a path
+ */
+function getSerialPortPath(deviceId: string): string | null {
+  // Check port assignments first
+  const assignedPort = portAssignments.get(deviceId.toLowerCase());
+  if (assignedPort) {
+    return assignedPort;
+  }
+  
+  // Check if deviceId is already a port path
+  if (deviceId.includes('/') || deviceId.includes('\\')) {
+    return deviceId;
+  }
+  
+  return null;
+}
+
+/**
  * Setup all macropad IPC handlers
  */
 export function setupMacropadHandlers() {
@@ -83,12 +102,21 @@ export function setupMacropadHandlers() {
         SerialDiscovery.scanForDevices().catch(() => []),
       ]);
       
-      // Cache device info for USB CDC detection
+      // Auto-assign ports for discovered serial devices
+      // This allows discovered devices to work immediately without manual assignment
       serialDevices.forEach((device) => {
-        if (device.serialPort) {
+        if (device.serialPort && device.id) {
+          const normalizedDeviceId = device.id.toLowerCase();
+          
+          // Cache device info for USB CDC detection
           deviceInfoCache.set(device.serialPort, {
             isUsbCdc: device.capabilities?.usbCdc || false,
+            assignedDeviceId: normalizedDeviceId,
           });
+          
+          // Auto-assign port to device ID
+          portAssignments.set(normalizedDeviceId, device.serialPort);
+          console.log(`[MacropadHandlers] Auto-assigned port ${device.serialPort} to device ${normalizedDeviceId}`);
         }
       });
       
@@ -200,9 +228,7 @@ export function setupMacropadHandlers() {
   // Configuration Management
   ipcMain.handle('macropad:getConfig', async (_, deviceId: string, configType: string) => {
     try {
-      // Check if there's a port assignment for this device
-      const assignedPort = portAssignments.get(deviceId);
-      const portPath = assignedPort || (deviceId.includes('/') || deviceId.includes('\\') ? deviceId : null);
+      const portPath = getSerialPortPath(deviceId);
       
       if (portPath) {
         // Use serial communication
@@ -238,9 +264,7 @@ export function setupMacropadHandlers() {
 
   ipcMain.handle('macropad:updateConfig', async (_, deviceId: string, configType: string, data: any) => {
     try {
-      // Check if there's a port assignment for this device
-      const assignedPort = portAssignments.get(deviceId);
-      const portPath = assignedPort || (deviceId.includes('/') || deviceId.includes('\\') ? deviceId : null);
+      const portPath = getSerialPortPath(deviceId);
       
       if (portPath) {
         // Use serial communication
@@ -276,9 +300,7 @@ export function setupMacropadHandlers() {
   // Macro Management
   ipcMain.handle('macropad:getMacros', async (_, deviceId: string) => {
     try {
-      // Check if there's a port assignment for this device
-      const assignedPort = portAssignments.get(deviceId);
-      const portPath = assignedPort || (deviceId.includes('/') || deviceId.includes('\\') ? deviceId : null);
+      const portPath = getSerialPortPath(deviceId);
       
       if (portPath) {
         // Use serial communication - macros are stored in /macros/ directory
@@ -300,9 +322,7 @@ export function setupMacropadHandlers() {
 
   ipcMain.handle('macropad:getMacro', async (_, deviceId: string, macroId: string) => {
     try {
-      // Check if there's a port assignment for this device
-      const assignedPort = portAssignments.get(deviceId);
-      const portPath = assignedPort || (deviceId.includes('/') || deviceId.includes('\\') ? deviceId : null);
+      const portPath = getSerialPortPath(deviceId);
       
       if (portPath) {
         // Use serial communication - read macro file from /macros/ directory
@@ -325,9 +345,7 @@ export function setupMacropadHandlers() {
 
   ipcMain.handle('macropad:saveMacro', async (_, deviceId: string, macro: Macro) => {
     try {
-      // Check if there's a port assignment for this device
-      const assignedPort = portAssignments.get(deviceId);
-      const portPath = assignedPort || (deviceId.includes('/') || deviceId.includes('\\') ? deviceId : null);
+      const portPath = getSerialPortPath(deviceId);
       
       if (portPath) {
         // Use serial communication - write macro file to /macros/ directory
@@ -349,9 +367,7 @@ export function setupMacropadHandlers() {
 
   ipcMain.handle('macropad:deleteMacro', async (_, deviceId: string, macroId: string) => {
     try {
-      // Check if there's a port assignment for this device
-      const assignedPort = portAssignments.get(deviceId);
-      const portPath = assignedPort || (deviceId.includes('/') || deviceId.includes('\\') ? deviceId : null);
+      const portPath = getSerialPortPath(deviceId);
       
       if (portPath) {
         // Serial communication - delete macro file
@@ -395,9 +411,7 @@ export function setupMacropadHandlers() {
 
   ipcMain.handle('macropad:reboot', async (_, deviceId: string) => {
     try {
-      // Check if there's a port assignment for this device
-      const assignedPort = portAssignments.get(deviceId);
-      const portPath = assignedPort || (deviceId.includes('/') || deviceId.includes('\\') ? deviceId : null);
+      const portPath = getSerialPortPath(deviceId);
       
       if (portPath) {
         const serialComm = getSerialComm(portPath);
@@ -419,9 +433,7 @@ export function setupMacropadHandlers() {
   // Serial-specific commands
   ipcMain.handle('macropad:reset', async (_, deviceId: string) => {
     try {
-      // Check if there's a port assignment for this device
-      const assignedPort = portAssignments.get(deviceId);
-      const portPath = assignedPort || (deviceId.includes('/') || deviceId.includes('\\') ? deviceId : null);
+      const portPath = getSerialPortPath(deviceId);
       
       if (portPath) {
         const serialComm = getSerialComm(portPath);
@@ -439,9 +451,7 @@ export function setupMacropadHandlers() {
 
   ipcMain.handle('macropad:enterBootMode', async (_, deviceId: string) => {
     try {
-      // Check if there's a port assignment for this device
-      const assignedPort = portAssignments.get(deviceId);
-      const portPath = assignedPort || (deviceId.includes('/') || deviceId.includes('\\') ? deviceId : null);
+      const portPath = getSerialPortPath(deviceId);
       
       if (portPath) {
         const serialComm = getSerialComm(portPath);
@@ -478,9 +488,7 @@ export function setupMacropadHandlers() {
   // Serial command sending
   ipcMain.handle('macropad:sendSerialCommand', async (_, deviceId: string, command: string) => {
     try {
-      // Check if there's a port assignment for this device
-      const assignedPort = portAssignments.get(deviceId);
-      const portPath = assignedPort || (deviceId.includes('/') || deviceId.includes('\\') ? deviceId : null);
+      const portPath = getSerialPortPath(deviceId);
       
       if (portPath) {
         const serialComm = getSerialComm(portPath);
@@ -499,9 +507,7 @@ export function setupMacropadHandlers() {
   // Set baud rate
   ipcMain.handle('macropad:setBaudRate', async (_, deviceId: string, baudRate: number) => {
     try {
-      // Check if there's a port assignment for this device
-      const assignedPort = portAssignments.get(deviceId);
-      const portPath = assignedPort || (deviceId.includes('/') || deviceId.includes('\\') ? deviceId : null);
+      const portPath = getSerialPortPath(deviceId);
       
       if (portPath) {
         // Get existing connection or create new one
@@ -530,9 +536,7 @@ export function setupMacropadHandlers() {
   // Logs (Serial only)
   ipcMain.handle('macropad:startLogs', async (event, deviceId: string) => {
     try {
-      // Check if there's a port assignment for this device
-      const assignedPort = portAssignments.get(deviceId);
-      const portPath = assignedPort || (deviceId.includes('/') || deviceId.includes('\\') ? deviceId : null);
+      const portPath = getSerialPortPath(deviceId);
       
       if (portPath) {
         const serialComm = getSerialComm(portPath);
@@ -558,9 +562,7 @@ export function setupMacropadHandlers() {
 
   ipcMain.handle('macropad:stopLogs', async (_, deviceId: string) => {
     try {
-      // Check if there's a port assignment for this device
-      const assignedPort = portAssignments.get(deviceId);
-      const portPath = assignedPort || (deviceId.includes('/') || deviceId.includes('\\') ? deviceId : null);
+      const portPath = getSerialPortPath(deviceId);
       
       if (portPath) {
         const serialComm = activeSerialConnections.get(portPath);

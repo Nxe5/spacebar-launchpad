@@ -14,6 +14,126 @@ export interface Device {
   manifest?: unknown;
 }
 
+/**
+ * Get fallback manifests for development
+ */
+function getFallbackManifests(): unknown[] {
+  return [
+    {
+      device: {
+        id: 'mp-01',
+        name: 'MP-01 Macropad',
+        type: 'macropad',
+      },
+      connection: { types: ['serial', 'wifi'] },
+      ui: {
+        navigation: [
+          { id: 'macropad', label: 'Macropad', icon: 'keyboard', order: 1 },
+          { id: 'macros', label: 'Macros', icon: 'layers', order: 2 },
+          { id: 'lighting', label: 'Lighting', icon: 'lightbulb', order: 3 },
+          { id: 'raw-config', label: 'Raw Config', icon: 'file-json', order: 4 },
+          { id: 'firmware', label: 'Firmware', icon: 'upload', order: 99 },
+        ],
+      },
+    },
+    {
+      device: {
+        id: 'nano-01',
+        name: 'Nano-01',
+        type: 'pentest-player',
+      },
+      ui: {
+        navigation: [
+          { id: 'music', label: 'Music', order: 1 },
+          { id: 'applications', label: 'Applications', order: 2 },
+          { id: 'data', label: 'Data', order: 3 },
+          { id: 'firmware', label: 'Firmware', order: 99 },
+        ],
+      },
+    },
+  ];
+}
+
+/**
+ * Convert manifests to Device objects
+ */
+function manifestsToDevices(manifests: unknown[]): Device[] {
+  return manifests
+    .filter((manifest): manifest is { device: { id: string; name: string; type: string } } => {
+      return (
+        manifest !== null &&
+        typeof manifest === 'object' &&
+        'device' in manifest &&
+        typeof (manifest as { device?: unknown }).device === 'object' &&
+        (manifest as { device: { id?: unknown; name?: unknown; type?: unknown } }).device?.id !== undefined
+      );
+    })
+    .map((manifest) => {
+      const manifestObj = manifest as { connection?: { types?: string[] } };
+      const hasSerial = manifestObj.connection?.types?.includes('serial') || false;
+      
+      return {
+        id: manifest.device.id,
+        name: manifest.device.name,
+        type: manifest.device.type,
+        connected: false,
+        capabilities: {
+          serial: hasSerial,
+        },
+        manifest: manifest,
+      };
+    });
+}
+
+/**
+ * Merge discovered devices with manifest devices
+ * Preserves connection state of currently selected device
+ */
+function mergeDevices(
+  discoveredDevices: Device[],
+  manifestDevices: Device[],
+  currentSelected: Device | null
+): Device[] {
+  const allDevices: Device[] = [];
+  const discoveredIds = new Set(discoveredDevices.map(d => d.id));
+  const manifestMap = new Map(manifestDevices.map(m => [m.id, m]));
+  
+  // Process discovered devices - merge with manifest if available
+  discoveredDevices.forEach(discoveredDevice => {
+    const manifestDevice = manifestMap.get(discoveredDevice.id);
+    if (manifestDevice) {
+      const isSelected = currentSelected?.id === discoveredDevice.id;
+      allDevices.push({
+        ...discoveredDevice,
+        manifest: manifestDevice.manifest,
+        capabilities: {
+          ...manifestDevice.capabilities,
+          ...discoveredDevice.capabilities,
+        },
+        // Preserve connection state if this is the selected device
+        connected: isSelected ? currentSelected.connected : discoveredDevice.connected,
+        serialPort: isSelected && currentSelected.serialPort ? currentSelected.serialPort : discoveredDevice.serialPort,
+      });
+    } else {
+      allDevices.push(discoveredDevice);
+    }
+  });
+  
+  // Add manifest devices that weren't discovered
+  manifestDevices.forEach(manifestDevice => {
+    if (!discoveredIds.has(manifestDevice.id)) {
+      const isSelected = currentSelected?.id === manifestDevice.id;
+      allDevices.push({
+        ...manifestDevice,
+        connected: isSelected ? currentSelected.connected : false,
+        serialPort: isSelected ? currentSelected.serialPort : undefined,
+      });
+    }
+  });
+  
+  return allDevices;
+}
+
 export interface NavigationItem {
   id: string;
   label: string;
@@ -153,68 +273,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       return;
     }
 
-    // Fallback manifests - show UI immediately
-    const fallbackManifests: unknown[] = [
-      {
-        device: {
-          id: 'mp-01',
-          name: 'MP-01 Macropad',
-          type: 'macropad',
-        },
-        connection: { types: ['serial', 'wifi'] },
-        ui: {
-          navigation: [
-            { id: 'macropad', label: 'Macropad', icon: 'keyboard', order: 1 },
-            { id: 'macros', label: 'Macros', icon: 'layers', order: 2 },
-            { id: 'lighting', label: 'Lighting', icon: 'lightbulb', order: 3 },
-            { id: 'raw-config', label: 'Raw Config', icon: 'file-json', order: 4 },
-            { id: 'firmware', label: 'Firmware', icon: 'upload', order: 99 },
-          ],
-        },
-      },
-      {
-        device: {
-          id: 'nano-01',
-          name: 'Nano-01',
-          type: 'pentest-player',
-        },
-        ui: {
-          navigation: [
-            { id: 'music', label: 'Music', order: 1 },
-            { id: 'applications', label: 'Applications', order: 2 },
-            { id: 'data', label: 'Data', order: 3 },
-            { id: 'firmware', label: 'Firmware', order: 99 },
-          ],
-        },
-      },
-    ];
-
     // Show UI immediately with fallback manifests
-    const manifestDevices: Device[] = fallbackManifests
-      .filter((manifest): manifest is { device: { id: string; name: string; type: string } } => {
-        return (
-          manifest !== null &&
-          typeof manifest === 'object' &&
-          'device' in manifest &&
-          typeof (manifest as { device?: unknown }).device === 'object' &&
-          (manifest as { device: { id?: unknown; name?: unknown; type?: unknown } }).device?.id !== undefined
-        );
-      })
-      .map((manifest) => {
-        const manifestObj = manifest as { connection?: { types?: string[] } };
-        const hasSerial = manifestObj.connection?.types?.includes('serial') || false;
-        
-        return {
-          id: manifest.device.id,
-          name: manifest.device.name,
-          type: manifest.device.type,
-          connected: false,
-          capabilities: {
-            serial: hasSerial,
-          },
-          manifest: manifest,
-        };
-      });
+    const fallbackManifests = getFallbackManifests();
+    const manifestDevices = manifestsToDevices(fallbackManifests);
 
     set({ connectedDevices: manifestDevices, initialized: true });
     console.log('[AppStore] ✅ UI ready with fallback devices');
@@ -270,87 +331,30 @@ export const useAppStore = create<AppState>((set, get) => ({
 
         // Use fallback if no manifests loaded
         if (!Array.isArray(manifests) || manifests.length === 0) {
-          manifests = fallbackManifests;
+          manifests = getFallbackManifests();
         }
 
         // Convert manifests to devices
-        const updatedManifestDevices: Device[] = Array.isArray(manifests)
-          ? manifests
-              .filter((manifest): manifest is { device: { id: string; name: string; type: string } } => {
-                return (
-                  manifest !== null &&
-                  typeof manifest === 'object' &&
-                  'device' in manifest &&
-                  typeof (manifest as { device?: unknown }).device === 'object' &&
-                  (manifest as { device: { id?: unknown; name?: unknown; type?: unknown } }).device?.id !== undefined
-                );
-              })
-              .map((manifest) => {
-                const manifestObj = manifest as { connection?: { types?: string[] } };
-                const hasSerial = manifestObj.connection?.types?.includes('serial') || false;
-                
-                return {
-                  id: manifest.device.id,
-                  name: manifest.device.name,
-                  type: manifest.device.type,
-                  connected: false,
-                  capabilities: {
-                    serial: hasSerial,
-                  },
-                  manifest: manifest,
-                };
-              })
-          : [];
+        const updatedManifestDevices = manifestsToDevices(manifests);
 
         // Merge discovered devices with manifest devices
-        const allDevices: Device[] = [];
-        const discoveredIds = new Set(discoveredDevices.map(d => d.id));
-        const manifestMap = new Map(updatedManifestDevices.map(m => [m.id, m]));
-        
-        // Process discovered devices - merge with manifest if available
-        discoveredDevices.forEach(discoveredDevice => {
-          const manifestDevice = manifestMap.get(discoveredDevice.id);
-          if (manifestDevice) {
-            allDevices.push({
-              ...discoveredDevice,
-              manifest: manifestDevice.manifest,
-              capabilities: {
-                ...manifestDevice.capabilities,
-                ...discoveredDevice.capabilities,
-              },
-            });
-          } else {
-            allDevices.push(discoveredDevice);
-          }
-        });
-        
-        // Add manifest devices that weren't discovered
-        updatedManifestDevices.forEach(manifestDevice => {
-          if (!discoveredIds.has(manifestDevice.id)) {
-            allDevices.push(manifestDevice);
-          }
-        });
+        const currentSelected = get().selectedDevice;
+        const allDevices = mergeDevices(discoveredDevices, updatedManifestDevices, currentSelected);
 
         // Update devices in store
         set({ connectedDevices: allDevices });
         console.log('[AppStore] ✅ Background update complete:', allDevices.length, 'devices');
         
         // Auto-select first discovered compatible device if none is selected
-        const currentSelected = get().selectedDevice;
+        // Only auto-select if device has a serial port (actual connection)
         if (!currentSelected && allDevices.length > 0) {
-          // Find first device that is connected (has serialPort) and has a manifest
-          const connectedDevice = allDevices.find(d => d.connected && d.serialPort && d.manifest);
+          // Find first device that has a serial port AND a manifest (actual connected device)
+          const connectedDevice = allDevices.find(d => d.serialPort && d.manifest);
           if (connectedDevice) {
-            console.log('[AppStore] 🎯 Auto-selecting discovered device:', connectedDevice.id);
+            console.log('[AppStore] 🎯 Auto-selecting discovered device with port:', connectedDevice.id, connectedDevice.serialPort);
             get().setSelectedDevice(connectedDevice);
-          } else {
-            // If no connected device, select first device with manifest (for development)
-            const firstManifestDevice = allDevices.find(d => d.manifest);
-            if (firstManifestDevice) {
-              console.log('[AppStore] 🎯 Auto-selecting first manifest device:', firstManifestDevice.id);
-              get().setSelectedDevice(firstManifestDevice);
-            }
           }
+          // Don't auto-select manifest-only devices (no port = not actually connected)
         }
       } catch (error) {
         console.error('[AppStore] ❌ Background update failed:', error);
@@ -435,109 +439,28 @@ export const useAppStore = create<AppState>((set, get) => ({
       // Use fallback if no manifests loaded
       if (!Array.isArray(manifests) || manifests.length === 0) {
         console.warn('[AppStore] ⚠️  No manifests loaded. Using fallback devices.');
-        // Update fallback manifests to include connection types
-        fallbackManifests[0] = {
-          ...(fallbackManifests[0] as any),
-          connection: { types: ['serial', 'wifi'] },
-        };
-        manifests = fallbackManifests;
+        manifests = getFallbackManifests();
       }
 
       // Convert manifests to devices
-      const manifestDevices: Device[] = Array.isArray(manifests)
-        ? manifests
-            .filter((manifest): manifest is { device: { id: string; name: string; type: string } } => {
-              return (
-                manifest !== null &&
-                typeof manifest === 'object' &&
-                'device' in manifest &&
-                typeof (manifest as { device?: unknown }).device === 'object' &&
-                (manifest as { device: { id?: unknown; name?: unknown; type?: unknown } }).device?.id !== undefined
-              );
-            })
-            .map((manifest) => {
-              // Check if device supports serial from manifest
-              const manifestObj = manifest as { connection?: { types?: string[] } };
-              const hasSerial = manifestObj.connection?.types?.includes('serial') || false;
-              
-              return {
-                id: manifest.device.id,
-                name: manifest.device.name,
-                type: manifest.device.type,
-                connected: false,
-                capabilities: {
-                  serial: hasSerial,
-                },
-                manifest: manifest,
-              };
-            })
-        : [];
+      const manifestDevices = manifestsToDevices(manifests);
 
       // Merge discovered devices with manifest devices
-      // If a discovered device matches a manifest device (by ID), merge them (use discovered port, but keep manifest)
-      const allDevices: Device[] = [];
-      const discoveredIds = new Set(discoveredDevices.map(d => d.id));
-      const manifestMap = new Map(manifestDevices.map(m => [m.id, m]));
-      
-      // Check if there's a currently selected device that we need to preserve
-      const currentSelected = get().selectedDevice;
-      
-      // Process discovered devices - merge with manifest if available
-      discoveredDevices.forEach(discoveredDevice => {
-        const manifestDevice = manifestMap.get(discoveredDevice.id);
-        if (manifestDevice) {
-          // Merge: use discovered device's port/connection info, but keep manifest
-          // If this is the currently selected device, preserve its connection state
-          const isSelected = currentSelected?.id === discoveredDevice.id;
-          allDevices.push({
-            ...discoveredDevice,
-            manifest: manifestDevice.manifest, // Preserve manifest from manifest device
-            capabilities: {
-              ...manifestDevice.capabilities,
-              ...discoveredDevice.capabilities,
-            },
-            // Preserve connection state if this is the selected device
-            connected: isSelected ? currentSelected.connected : discoveredDevice.connected,
-            serialPort: isSelected && currentSelected.serialPort ? currentSelected.serialPort : discoveredDevice.serialPort,
-          });
-        } else {
-          // No manifest found, use discovered device as-is
-          allDevices.push(discoveredDevice);
-        }
-      });
-      
-      // Add manifest devices that weren't discovered
-      manifestDevices.forEach(manifestDevice => {
-        if (!discoveredIds.has(manifestDevice.id)) {
-          // If this is the currently selected device, preserve its state
-          const isSelected = currentSelected?.id === manifestDevice.id;
-          allDevices.push({
-            ...manifestDevice,
-            connected: isSelected ? currentSelected.connected : false,
-            serialPort: isSelected ? currentSelected.serialPort : undefined,
-          });
-        }
-      });
+      const allDevices = mergeDevices(discoveredDevices, manifestDevices, currentSelected);
 
       set({ connectedDevices: allDevices });
       console.log('[AppStore] ✅ Devices refreshed:', allDevices.length, '(discovered:', discoveredDevices.length, ', manifests:', manifestDevices.length, ')');
       
       // Auto-select first discovered compatible device if none is selected
-      // Reuse currentSelected that was already declared above
+      // Only auto-select if device has a serial port (actual connection)
       if (!currentSelected && allDevices.length > 0) {
-        // Find first device that is connected (has serialPort) and has a manifest
-        const connectedDevice = allDevices.find(d => d.connected && d.serialPort && d.manifest);
+        // Find first device that has a serial port AND a manifest (actual connected device)
+        const connectedDevice = allDevices.find(d => d.serialPort && d.manifest);
         if (connectedDevice) {
-          console.log('[AppStore] 🎯 Auto-selecting discovered device:', connectedDevice.id);
+          console.log('[AppStore] 🎯 Auto-selecting discovered device with port:', connectedDevice.id, connectedDevice.serialPort);
           get().setSelectedDevice(connectedDevice);
-        } else {
-          // If no connected device, select first device with manifest (for development)
-          const firstManifestDevice = allDevices.find(d => d.manifest);
-          if (firstManifestDevice) {
-            console.log('[AppStore] 🎯 Auto-selecting first manifest device:', firstManifestDevice.id);
-            get().setSelectedDevice(firstManifestDevice);
-          }
         }
+        // Don't auto-select manifest-only devices (no port = not actually connected)
       }
     } catch (error) {
       console.error('[AppStore] ❌ Failed to refresh devices:', error);

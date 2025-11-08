@@ -1,6 +1,60 @@
 import { useState, useEffect, useRef } from 'react';
 import { useAppStore } from '../../store/appStore';
 
+interface SerialCommand {
+  command: string;
+  description: string;
+  example?: string;
+}
+
+const AVAILABLE_COMMANDS: SerialCommand[] = [
+  {
+    command: 'IDENTIFY',
+    description: 'Get device identification information (name, model, version, id)',
+    example: 'IDENTIFY',
+  },
+  {
+    command: 'PING',
+    description: 'Test if the device is responsive',
+    example: 'PING',
+  },
+  {
+    command: 'READ_CONFIG:components.json',
+    description: 'Read the components configuration file',
+    example: 'READ_CONFIG:components.json',
+  },
+  {
+    command: 'READ_CONFIG:actions.json',
+    description: 'Read the actions/key mappings configuration file',
+    example: 'READ_CONFIG:actions.json',
+  },
+  {
+    command: 'READ_CONFIG:leds.json',
+    description: 'Read the LED lighting configuration file',
+    example: 'READ_CONFIG:leds.json',
+  },
+  {
+    command: 'READ_CONFIG:info.json',
+    description: 'Read the device info configuration file',
+    example: 'READ_CONFIG:info.json',
+  },
+  {
+    command: 'READ_CONFIG:reports.json',
+    description: 'Read the HID reports configuration file',
+    example: 'READ_CONFIG:reports.json',
+  },
+  {
+    command: 'RESET',
+    description: 'Reset the device (reboot)',
+    example: 'RESET',
+  },
+  {
+    command: 'BOOT_MODE',
+    description: 'Enter boot mode (for firmware updates)',
+    example: 'BOOT_MODE',
+  },
+];
+
 function Logs() {
   const { selectedDevice } = useAppStore();
   const [logs, setLogs] = useState<string[]>([]);
@@ -9,6 +63,7 @@ function Logs() {
   const [command, setCommand] = useState('');
   const [baudRate, setBaudRate] = useState(115200);
   const [sending, setSending] = useState(false);
+  const [showCommandsModal, setShowCommandsModal] = useState(false);
   const logEndRef = useRef<HTMLDivElement>(null);
   const commandInputRef = useRef<HTMLInputElement>(null);
 
@@ -114,6 +169,15 @@ function Logs() {
       e.preventDefault();
       sendCommand();
     }
+  };
+
+  const selectCommand = (cmd: string) => {
+    setCommand(cmd);
+    setShowCommandsModal(false);
+    // Focus the input after a short delay to ensure it's updated
+    setTimeout(() => {
+      commandInputRef.current?.focus();
+    }, 10);
   };
 
   const updateBaudRate = async () => {
@@ -224,6 +288,14 @@ function Logs() {
             className="flex-1 px-3 py-2 rounded-md border border-border bg-background font-mono text-sm disabled:opacity-50"
           />
           <button
+            onClick={() => setShowCommandsModal(true)}
+            disabled={!isConnected || sending}
+            className="px-4 py-2 rounded-md bg-secondary text-secondary-foreground hover:bg-secondary/80 disabled:opacity-50"
+            title="Show available commands"
+          >
+            Commands
+          </button>
+          <button
             onClick={sendCommand}
             disabled={!isConnected || !command.trim() || sending}
             className="px-4 py-2 rounded-md bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
@@ -239,6 +311,45 @@ function Logs() {
       {!isConnected && (
         <div className="mt-4 text-sm text-muted-foreground">
           Connect a serial device to view logs
+        </div>
+      )}
+
+      {/* Commands Modal */}
+      {showCommandsModal && (
+        <div
+          className="fixed inset-0 bg-black/50 flex items-center justify-center z-50"
+          onClick={() => setShowCommandsModal(false)}
+        >
+          <div
+            className="bg-card border border-border rounded-lg p-6 max-w-4xl w-full mx-4 max-h-[80vh] overflow-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-lg font-semibold">Available Serial Commands</h3>
+              <button
+                onClick={() => setShowCommandsModal(false)}
+                className="text-muted-foreground hover:text-foreground"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-4">
+              {AVAILABLE_COMMANDS.map((cmd, index) => (
+                <button
+                  key={index}
+                  onClick={() => selectCommand(cmd.command)}
+                  className="text-left p-3 rounded-md border border-border hover:bg-muted transition-colors group"
+                >
+                  <div className="font-mono text-sm font-semibold text-primary mb-1 group-hover:text-primary/80">
+                    {cmd.command}
+                  </div>
+                  <div className="text-xs text-muted-foreground">
+                    {cmd.description}
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
       )}
     </div>

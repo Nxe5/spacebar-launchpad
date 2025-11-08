@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { useAppStore } from '../../store/appStore';
 
 type ConfigTab = 'info' | 'components' | 'actions' | 'leds' | 'reports';
@@ -19,11 +19,7 @@ function RawConfig() {
   const [saving, setSaving] = useState(false);
   const [showHelp, setShowHelp] = useState<ConfigTab | null>(null);
 
-  useEffect(() => {
-    if (selectedDevice?.id === 'mp-01') {
-      loadConfig(activeTab);
-    }
-  }, [selectedDevice, activeTab]);
+  // Removed auto-loading - user must click "Load" button to retrieve data
 
   const loadConfig = async (tab: ConfigTab) => {
     setLoading(true);
@@ -41,7 +37,20 @@ function RawConfig() {
         try {
           const result = await window.electronAPI.macropad.getConfig(selectedDevice.id, tab);
           if (result.success && result.data) {
-            const formattedJson = JSON.stringify(result.data, null, 2);
+            // Ensure result.data is an object before stringifying
+            let dataToFormat = result.data;
+            if (typeof result.data === 'string') {
+              // If it's already a string, try to parse it first
+              try {
+                dataToFormat = JSON.parse(result.data);
+              } catch (parseError) {
+                // If parsing fails, use the string as-is but show a warning
+                console.warn(`[RawConfig] Received string data instead of object for ${tab}:`, result.data.substring(0, 100));
+                setError(`Received invalid JSON string from device. Raw data: ${result.data.substring(0, 200)}`);
+                return;
+              }
+            }
+            const formattedJson = JSON.stringify(dataToFormat, null, 2);
             setConfigData((prev) => ({
               ...prev,
               [tab]: formattedJson,
@@ -51,7 +60,9 @@ function RawConfig() {
             setError(result.error || `Failed to load ${tab} configuration`);
           }
         } catch (err) {
-          setError(err instanceof Error ? err.message : `Failed to load ${tab} configuration`);
+          const errorMessage = err instanceof Error ? err.message : 'Unknown error';
+          console.error(`[RawConfig] Error loading ${tab} config:`, err);
+          setError(`${errorMessage}. Check the Electron console for details.`);
         }
       } else {
         // Development mode - show placeholder
@@ -443,6 +454,28 @@ function RawConfig() {
     }
   };
 
+  // Show load button if data hasn't been loaded for the current tab
+  if (!configData[activeTab] && !loading && !error) {
+    return (
+      <div className="flex flex-1 flex-col items-center justify-center gap-4">
+        <div className="text-muted-foreground text-center">
+          <p className="mb-2">Click "Load Configuration" to retrieve {activeTab} data from the device.</p>
+          <p className="text-sm">This prevents unnecessary serial communication.</p>
+        </div>
+        <button
+          onClick={() => loadConfig(activeTab)}
+          disabled={!selectedDevice?.connected || !selectedDevice?.serialPort}
+          className="px-6 py-3 rounded-md bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          Load Configuration
+        </button>
+        {(!selectedDevice?.connected || !selectedDevice?.serialPort) && (
+          <p className="text-sm text-muted-foreground">Device must be connected to load configuration.</p>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-1 flex-col overflow-auto">
       {error && (
@@ -519,15 +552,22 @@ function RawConfig() {
           </div>
           <div className="flex gap-2">
             <button
+              onClick={() => loadConfig(activeTab)}
+              disabled={!selectedDevice?.connected || !selectedDevice?.serialPort || loading}
+              className="px-3 py-1.5 text-sm rounded-md bg-secondary text-secondary-foreground hover:bg-secondary/80 disabled:opacity-50"
+            >
+              {loading ? 'Loading...' : 'Load'}
+            </button>
+            <button
               onClick={restoreConfig}
-              disabled={!window.electronAPI?.macropad || saving}
+              disabled={!window.electronAPI?.macropad || saving || !configData[activeTab]}
               className="px-3 py-1.5 text-sm rounded-md bg-muted hover:bg-muted/80 disabled:opacity-50"
             >
               Restore Defaults
             </button>
             <button
               onClick={saveConfig}
-              disabled={!window.electronAPI?.macropad || saving}
+              disabled={!window.electronAPI?.macropad || saving || !configData[activeTab]}
               className="px-3 py-1.5 text-sm rounded-md bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
             >
               {saving ? 'Saving...' : 'Save'}
