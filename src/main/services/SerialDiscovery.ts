@@ -126,7 +126,8 @@ export class SerialDiscovery {
   }
 
   /**
-   * Scan all serial ports for compatible devices
+   * Scan all serial ports for compatible devices with health verification
+   * Enhanced: Verifies device responsiveness with PING after IDENTIFY
    */
   static async scanForDevices(): Promise<MacropadDevice[]> {
     const devices: MacropadDevice[] = [];
@@ -135,48 +136,70 @@ export class SerialDiscovery {
       const ports = await SerialPort.list();
       console.log(`[SerialDiscovery] Found ${ports.length} serial ports`);
 
-      // Try to identify each port
-      for (const portInfo of ports) {
+      // Scan ports in parallel for faster discovery (with individual timeouts)
+      const devicePromises = ports.map(async (portInfo) => {
         try {
           const connectionType = this.detectConnectionType(portInfo);
           console.log(
             `[SerialDiscovery] Scanning port: ${portInfo.path}, type: ${connectionType}, VID: ${portInfo.vendorId}, PID: ${portInfo.productId}`
           );
 
-          // For ESP32-S3 USB CDC devices, try IDENTIFY but also create a fallback device
+          // Step 1: Try to identify device
+          let device: MacropadDevice | null = null;
+          
           if (connectionType === 'usb-cdc') {
-            const device = await this.identifyDevice(portInfo.path, connectionType, portInfo);
-            if (device) {
-              devices.push(device);
-            } else {
+            device = await this.identifyDevice(portInfo.path, connectionType, portInfo);
+            if (!device) {
               // Fallback: Create device from port info if IDENTIFY fails
-              // This allows devices that don't implement IDENTIFY to still be detected
               console.log(
                 `[SerialDiscovery] IDENTIFY failed for ${portInfo.path}, creating fallback device`
               );
-              const fallbackDevice = this.createFallbackDevice(
-                portInfo.path,
-                connectionType,
-                portInfo
-              );
-              if (fallbackDevice) {
-                devices.push(fallbackDevice);
-              }
+              device = this.createFallbackDevice(portInfo.path, connectionType, portInfo);
             }
           } else {
             // For bridge chips, require IDENTIFY response
-            const device = await this.identifyDevice(portInfo.path, connectionType, portInfo);
-            if (device) {
-              devices.push(device);
-            }
+            device = await this.identifyDevice(portInfo.path, connectionType, portInfo);
           }
+
+          if (!device) {
+            return null;
+          }
+
+          // Step 2: Verify device is responsive with PING
+          const isAlive = await this.pingDevice(portInfo.path);
+          if (!isAlive) {
+            console.warn(
+              `[SerialDiscovery] Device ${device.id} identified but not responding to PING - marking as unresponsive`
+            );
+            // Still return device but mark as unresponsive
+            return { ...device, status: 'unresponsive' as const };
+          }
+
+          // Step 3: Device is identified and responsive
+          console.log(
+            `[SerialDiscovery] ✅ Device ${device.id} identified and verified on ${portInfo.path}`
+          );
+          return { ...device, status: 'connected' as const, lastSeen: Date.now() };
         } catch (error) {
           // Continue scanning other ports
           console.log(`[SerialDiscovery] Failed to identify port ${portInfo.path}:`, error);
+          return null;
+        }
+      });
+
+      // Wait for all port scans to complete (with timeout per port)
+      const results = await Promise.allSettled(devicePromises);
+      
+      // Filter out failed scans and null results
+      for (const result of results) {
+        if (result.status === 'fulfilled' && result.value) {
+          devices.push(result.value);
         }
       }
 
-      console.log(`[SerialDiscovery] Found ${devices.length} compatible devices`);
+      console.log(
+        `[SerialDiscovery] Found ${devices.length} compatible devices (${devices.filter(d => d.status === 'connected').length} connected, ${devices.filter(d => d.status === 'unresponsive').length} unresponsive)`
+      );
     } catch (error) {
       console.error('[SerialDiscovery] Error scanning serial ports:', error);
     }
@@ -295,9 +318,10 @@ export class SerialDiscovery {
         });
 
         port.on('open', () => {
-          console.log(`[SerialDiscovery] Port ${portPath} opened, sending IDENTIFY command`);
-          // Send IDENTIFY command
-          port!.write('IDENTIFY\n');
+          console.log(`[SerialDiscovery] Port ${portPath} opened, sending identify command (JSON protocol)`);
+          // Send JSON identify command
+          const request = JSON.stringify({ id: 1, command: 'identify' }) + '\n';
+          port!.write(request);
         });
 
         port.on('data', (data: Buffer) => {
@@ -313,6 +337,75 @@ export class SerialDiscovery {
             for (const line of lines) {
               const trimmed = line.trim();
               console.log(`[SerialDiscovery] Processing line from ${portPath}:`, trimmed);
+              
+              // Try to parse as JSON (new protocol)
+              if (trimmed.startsWith('{')) {
+                try {
+                  const response = JSON.parse(trimmed);
+                  if (response.status === 'ok' && (response.name || response.device_id)) {
+                    // Convert JSON response to SerialDeviceInfo format
+                    const info: SerialDeviceInfo = {
+                      name: response.name || 'Unknown',
+                      manufacturer: response.manufacturer || 'Unknown',
+                      model: response.model || 'Unknown',
+                      version: response.version || '1.0.0',
+                      id: response.device_id,
+                    };
+
+                    cleanup();
+
+                    // Prefer 'id' field from identify response (from info.json), fallback to model
+                    // The firmware's info.json contains id: "mp-01", which is what we want
+                    const deviceId = info.id
+                      ? info.id.toLowerCase()
+                    : info.model
+                      ? info.model.toLowerCase()
+                      : `serial-${portPath.replace(/[\/\\]/g, '-')}`;
+
+                    console.log(
+                      `[SerialDiscovery] Device identified: id="${info.id || 'none'}", model="${info.model || 'none'}", using deviceId="${deviceId}"`
+                    );
+
+                    const device: MacropadDevice = {
+                      id: deviceId,
+                      name: info.name || 'Unknown Device',
+                      serialPort: portPath,
+                      version: info.version || 'unknown',
+                      status: 'connected',
+                      lastSeen: Date.now(),
+                      capabilities: {
+                        buttons: 18, // Default, will be updated from config
+                        encoders: 1,
+                        leds: true,
+                        display: true,
+                        layers: 4,
+                        wifi: false,
+                        ota: false,
+                        serial: true,
+                        usbCdc: connectionType === 'usb-cdc',
+                      },
+                      info: {
+                        name: info.name || 'Unknown Device',
+                        version: info.version || 'unknown',
+                        author: info.manufacturer || 'Unknown',
+                        description: `${info.model || 'Device'} via ${connectionType}`,
+                        moduleSize: '1x1',
+                        gridSize: { rows: 5, columns: 5 },
+                        defaults: { layer: 'layer-1', brightness: 80 },
+                        settings: { debounceTime: 50, pollingRate: 1000 },
+                        supportedComponentTypes: [],
+                      },
+                    };
+
+                    resolve(device);
+                    return;
+                  }
+                } catch (error) {
+                  // Not valid JSON or not an identify response, continue to legacy protocol
+                }
+              }
+              
+              // Legacy text protocol fallback
               if (trimmed.startsWith('OK:')) {
                 try {
                   const jsonStr = trimmed.substring(3);
@@ -329,7 +422,7 @@ export class SerialDiscovery {
                       : `serial-${portPath.replace(/[\/\\]/g, '-')}`;
 
                   console.log(
-                    `[SerialDiscovery] Device identified: id="${info.id || 'none'}", model="${info.model || 'none'}", using deviceId="${deviceId}"`
+                    `[SerialDiscovery] Device identified (legacy protocol): id="${info.id || 'none'}", model="${info.model || 'none'}", using deviceId="${deviceId}"`
                   );
 
                   const device: MacropadDevice = {
@@ -366,7 +459,7 @@ export class SerialDiscovery {
                   resolve(device);
                   return;
                 } catch (error) {
-                  console.error('Error parsing device info:', error);
+                  console.error('Error parsing device info (legacy):', error);
                 }
               } else if (trimmed.startsWith('ERROR:')) {
                 cleanup();
@@ -428,6 +521,52 @@ export class SerialDiscovery {
             cleanup();
             resolve(true);
           }
+        });
+
+        port.on('error', () => {
+          cleanup();
+          resolve(false);
+        });
+
+        port.open();
+      } catch {
+        cleanup();
+        resolve(false);
+      }
+    });
+  }
+
+  /**
+   * Check if a device is physically present on a port (without IDENTIFY)
+   */
+  static async isDevicePresent(portPath: string): Promise<boolean> {
+    return new Promise(resolve => {
+      let port: SerialPort | null = null;
+      let timeout: NodeJS.Timeout;
+
+      const cleanup = () => {
+        if (timeout) clearTimeout(timeout);
+        if (port && port.isOpen) {
+          port.close();
+        }
+      };
+
+      timeout = setTimeout(() => {
+        cleanup();
+        resolve(false);
+      }, 1000);
+
+      try {
+        port = new SerialPort({
+          path: portPath,
+          baudRate: this.BAUD_RATE,
+          autoOpen: false,
+        });
+
+        port.on('open', () => {
+          // If port opens successfully, device is present
+          cleanup();
+          resolve(true);
         });
 
         port.on('error', () => {

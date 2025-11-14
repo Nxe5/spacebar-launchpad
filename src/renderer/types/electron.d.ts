@@ -57,10 +57,17 @@ export interface ElectronAPI {
     startLogs: (deviceId: string) => Promise<{ success: boolean; error?: string }>;
     stopLogs: (deviceId: string) => Promise<{ success: boolean; error?: string }>;
     
-    // Serial commands
-    sendSerialCommand: (deviceId: string, command: string) => Promise<{ success: boolean; response?: string; error?: string }>;
+    // Serial commands (JSON protocol)
+    sendSerialCommand: (deviceId: string, command: string, params?: any) => Promise<{ success: boolean; response?: any; error?: string }>;
     setBaudRate: (deviceId: string, baudRate: number) => Promise<{ success: boolean; error?: string }>;
-    
+
+    // Device connection management
+    connect: (deviceId: string, portPath: string) => Promise<{ success: boolean; error?: string }>;
+    disconnect: (deviceId: string) => Promise<{ success: boolean; error?: string }>;
+    pingDevice: (deviceId: string) => Promise<{ success: boolean; alive?: boolean; error?: string }>;
+    forceReconnect: (deviceId: string) => Promise<{ success: boolean; error?: string }>;
+    getConnectionStates: () => Promise<{ success: boolean; states?: any[]; error?: string }>;
+
     // Port management (for development/manual assignment)
     listSerialPorts: () => Promise<{ success: boolean; ports: Array<{ path: string; manufacturer?: string; vendorId?: string; productId?: string; pnpId?: string }>; error?: string }>;
     assignSerialPort: (deviceId: string, portPath: string) => Promise<{ success: boolean; device?: any; error?: string }>;

@@ -6,6 +6,7 @@ function Lighting() {
   const { selectedDevice } = useAppStore();
   const [ledsConfig, setLedsConfig] = useState<LedsConfig | null>(null);
   const [originalLedsConfig, setOriginalLedsConfig] = useState<LedsConfig | null>(null);
+  const [originalFirmwareConfig, setOriginalFirmwareConfig] = useState<any>(null); // Store original firmware format
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -79,8 +80,11 @@ function Lighting() {
         try {
           const result = await window.electronAPI.macropad.getConfig(selectedDevice.id, 'leds');
           if (result.success && result.data) {
-            // Transform device format to component format
+            // Store the original firmware config (for merging on save)
             const deviceLeds = result.data;
+            setOriginalFirmwareConfig(JSON.parse(JSON.stringify(deviceLeds))); // Deep copy of raw firmware format
+            
+            // Transform device format to component format
             const transformedConfig: LedsConfig = {
               leds: {
                 config: [],
@@ -152,13 +156,104 @@ function Lighting() {
 
     try {
       if (window.electronAPI?.macropad) {
-        // TODO: Replace with serial communication using device ID
+        // Start with the original firmware config to preserve all fields
+        const firmwareFormat: any = originalFirmwareConfig
+          ? JSON.parse(JSON.stringify(originalFirmwareConfig)) // Deep copy
+          : {
+              leds: {
+                'layer-name': selectedLayer || 'default-led-layer',
+                active: true,
+                config: [],
+              },
+            };
+
+        // Update layer-name and active status
+        if (firmwareFormat.leds) {
+          firmwareFormat.leds['layer-name'] = selectedLayer || 'default-led-layer';
+          firmwareFormat.leds.active = true;
+        }
+
+        // Create a map of button_id to LED config for quick lookup
+        const ledConfigMap = new Map<string, any>();
+        if (firmwareFormat.leds?.config && Array.isArray(firmwareFormat.leds.config)) {
+          firmwareFormat.leds.config.forEach((led: any) => {
+            const buttonId = led.button_id || led.id?.replace('led-', 'button-');
+            if (buttonId) {
+              ledConfigMap.set(buttonId, led);
+            }
+          });
+        }
+
+        // Update LED configs from component format
+        if (ledsConfig.leds?.config && Array.isArray(ledsConfig.leds.config)) {
+          ledsConfig.leds.config.forEach((led: any) => {
+            // Get the layer configuration for the selected layer
+            const layerConfig = led.layers?.[selectedLayer];
+            
+            if (layerConfig) {
+              const normalColor = layerConfig.normal || { r: 0, g: 0, b: 0 };
+              const pressedColor = layerConfig.pressed || { r: 255, g: 255, b: 255 };
+              const normalIntensity = layerConfig.normalIntensity ?? 10;
+              
+              // Convert intensity (1-10) to brightness (0-255)
+              const brightness = Math.round((normalIntensity / 10) * 255);
+              
+              // Apply intensity scaling to colors
+              const scale = normalIntensity / 10;
+              const scaledNormalColor = {
+                r: Math.round(normalColor.r * scale),
+                g: Math.round(normalColor.g * scale),
+                b: Math.round(normalColor.b * scale),
+              };
+              
+              const pressedIntensity = layerConfig.pressedIntensity ?? 10;
+              const pressedScale = pressedIntensity / 10;
+              const scaledPressedColor = {
+                r: Math.round(pressedColor.r * pressedScale),
+                g: Math.round(pressedColor.g * pressedScale),
+                b: Math.round(pressedColor.b * pressedScale),
+              };
+
+              // Find existing LED config or create new one
+              let ledConfig = ledConfigMap.get(led.id);
+              if (!ledConfig) {
+                // Create new LED config if it doesn't exist
+                ledConfig = {
+                  id: `led-${led.id.replace('button-', '')}`,
+                  button_id: led.id,
+                  type: 'sk6812',
+                  mode: 0,
+                };
+                if (!firmwareFormat.leds.config) {
+                  firmwareFormat.leds.config = [];
+                }
+                firmwareFormat.leds.config.push(ledConfig);
+                ledConfigMap.set(led.id, ledConfig);
+              }
+
+              // Update only the fields we're editing, preserve all others
+              ledConfig.color = scaledNormalColor;
+              ledConfig.pressed_color = scaledPressedColor;
+              ledConfig.brightness = brightness;
+              // Preserve other fields like stream_address, size, start_location, etc.
+            }
+          });
+        }
+        
+        console.log(
+          '[Lighting] Saving LEDs in firmware format (merged with original):',
+          JSON.stringify(firmwareFormat, null, 2)
+        );
+
         const result = await window.electronAPI.macropad.updateConfig(
           selectedDevice?.id || '',
           'leds',
-          ledsConfig
+          firmwareFormat
         );
+
         if (result.success) {
+          // Reload configuration to ensure UI is in sync with device
+          await loadLightingConfig();
           // Update original config to match current
           setOriginalLedsConfig(JSON.parse(JSON.stringify(ledsConfig)));
           setPendingChanges(new Set());
@@ -171,6 +266,7 @@ function Lighting() {
         setPendingChanges(new Set());
       }
     } catch (err) {
+      console.error('[Lighting] Error saving config:', err);
       setError(err instanceof Error ? err.message : 'Unknown error');
     } finally {
       setSaving(false);

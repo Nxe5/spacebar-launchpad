@@ -37,11 +37,16 @@ function getSerialComm(serialPort: string): SerialCommunication {
   const isUsbCdc = deviceInfo?.isUsbCdc || false;
   
   if (!activeSerialConnections.has(serialPort)) {
+    console.log(`[MacropadHandlers] Creating new SerialCommunication for ${serialPort}`);
     activeSerialConnections.set(serialPort, new SerialCommunication(serialPort, 115200, isUsbCdc));
   } else {
-    // Update existing connection if USB CDC status changed
+    // Reuse existing connection
     const existing = activeSerialConnections.get(serialPort)!;
+    console.log(`[MacropadHandlers] Reusing existing SerialCommunication for ${serialPort}`);
+    
+    // Update existing connection if USB CDC status changed
     if ((existing as any).isUsbCdc !== isUsbCdc) {
+      console.log(`[MacropadHandlers] USB CDC status changed, recreating connection`);
       // Recreate connection with correct USB CDC flag
       existing.disconnect();
       activeSerialConnections.set(serialPort, new SerialCommunication(serialPort, 115200, isUsbCdc));
@@ -87,6 +92,48 @@ function getSerialPortPath(deviceId: string): string | null {
   }
   
   return null;
+}
+
+/**
+ * Normalize report arrays: convert hex strings to integers for more reliable transmission
+ * The firmware accepts both formats, but integers are more reliable
+ */
+function normalizeReportArray(report: any[]): number[] {
+  if (!Array.isArray(report)) return report;
+  return report.map(item => {
+    if (typeof item === 'string' && item.startsWith('0x')) {
+      return parseInt(item, 16);
+    } else if (typeof item === 'string') {
+      // Try to parse as hex without 0x prefix
+      const parsed = parseInt(item, 16);
+      return isNaN(parsed) ? item : parsed;
+    }
+    return item;
+  });
+}
+
+/**
+ * Normalize action data: convert hex string reports to integer arrays
+ */
+function normalizeActionData(data: any): any {
+  if (!data || typeof data !== 'object') return data;
+  
+  if (Array.isArray(data)) {
+    return data.map(item => normalizeActionData(item));
+  }
+  
+  const normalized: any = {};
+  for (const [key, value] of Object.entries(data)) {
+    if (key === 'report' && Array.isArray(value)) {
+      normalized[key] = normalizeReportArray(value);
+    } else if (key === 'clockwise' || key === 'counterclockwise' || key === 'buttonPress') {
+      // Recursively normalize nested encoder actions
+      normalized[key] = normalizeActionData(value);
+    } else {
+      normalized[key] = value;
+    }
+  }
+  return normalized;
 }
 
 /**
@@ -228,17 +275,88 @@ export function setupMacropadHandlers() {
   // Configuration Management
   ipcMain.handle('macropad:getConfig', async (_, deviceId: string, configType: string) => {
     try {
-      const portPath = getSerialPortPath(deviceId);
+      if (!deviceId) {
+        console.error('[MacropadHandlers] getConfig called without deviceId');
+        return { success: false, error: 'Not connected' };
+      }
       
+      // Try to get port path from assignments first
+      let portPath = getSerialPortPath(deviceId);
+      
+      // If no port found in assignments, check if deviceId might be a device object ID
+      // and we need to look it up from the device store or use the deviceId directly if it's a path
+      if (!portPath) {
+        // Check if deviceId looks like a port path (contains / or \)
+        if (deviceId.includes('/') || deviceId.includes('\\')) {
+          portPath = deviceId;
+          console.log(`[MacropadHandlers] Using deviceId as port path: ${portPath}`);
+        } else {
+          // Try to find the device in recent discoveries or check if we can use deviceId as-is
+          // For now, if it's not in portAssignments and not a path, assume WiFi
+          console.log(`[MacropadHandlers] No port assignment found for ${deviceId}, will try WiFi or return error`);
+        }
+      }
+      
+      console.log(`[MacropadHandlers] getConfig for ${configType}, deviceId: ${deviceId}, portPath: ${portPath || 'none (WiFi)'}`);
+      
+      // Prefer serial communication when available (new protocol is more reliable)
       if (portPath) {
-        // Use serial communication
-        const serialComm = getSerialComm(portPath);
-        await serialComm.connect();
-        const filename = `${configType}.json`;
-        const data = await serialComm.readConfig(filename);
-        return { success: true, data };
-      } else {
-        // Assume WiFi
+        // Use serial communication with proper JSON protocol commands
+        try {
+          const serialComm = getSerialComm(portPath);
+          await serialComm.connect();
+          
+          // Map configType to the correct JSON protocol command
+          const commandMap: Record<string, string> = {
+            'actions': 'actions:get',
+            'components': 'components:get',
+            'info': 'info:get',
+            'leds': 'leds:get',
+            'reports': 'reports:get',
+            'display': 'display:get',
+          };
+          
+          const command = commandMap[configType];
+          if (!command) {
+            throw new Error(`Unknown config type: ${configType}`);
+          }
+          
+          console.log(`[MacropadHandlers] 📤 Sending ${command} command (JSON protocol)`);
+          const response = await (serialComm as any).sendJsonCommand({ command });
+          
+          console.log(`[MacropadHandlers] 📥 Received ${command} response:`);
+          console.log(`[MacropadHandlers]    Status: ${response.status}`);
+          
+          if (response.status === 'ok') {
+            // Response format: { "id": X, "status": "ok", "data": { "actions": {...} } }
+            // The data field contains the config object with the configType as key
+            let configData;
+            if (response.data) {
+              // Check if data has the configType as a key (e.g., data.actions, data.components)
+              configData = response.data[configType] || response.data;
+            } else {
+              // Some commands might return data directly in response
+              configData = response[configType] || response;
+            }
+            
+            console.log(`[MacropadHandlers] ✅ Successfully retrieved ${configType} config`);
+            return { success: true, data: configData };
+          } else if (response.status === 'error') {
+            const errorMsg = response.error?.message || response.error?.code || 'Failed to get config';
+            throw new Error(errorMsg);
+          } else {
+            throw new Error('Unexpected response format');
+          }
+        } catch (error) {
+          const errorMsg = error instanceof Error ? error.message : 'Unknown error';
+          console.error(`[MacropadHandlers] Error reading config via serial:`, errorMsg);
+          // Fall back to WiFi if serial fails
+          console.log(`[MacropadHandlers] Falling back to WiFi for ${configType}`);
+        }
+      }
+      
+      // Fallback to WiFi if no serial port or serial failed
+      try {
         const api = getWiFiAPI(deviceId);
         
         switch (configType) {
@@ -255,45 +373,186 @@ export function setupMacropadHandlers() {
           default:
             return { success: false, error: `Unknown config type: ${configType}` };
         }
+      } catch (error) {
+        const errorMsg = error instanceof Error ? error.message : 'Unknown error';
+        console.error(`[MacropadHandlers] Error reading config via WiFi:`, errorMsg);
+        return { success: false, error: errorMsg };
       }
     } catch (error) {
-      console.error(`Error getting config ${configType}:`, error);
+      console.error(`[MacropadHandlers] Error getting config ${configType}:`, error);
       return { success: false, error: error instanceof Error ? error.message : 'Unknown error' };
     }
   });
 
   ipcMain.handle('macropad:updateConfig', async (_, deviceId: string, configType: string, data: any) => {
+    const updateStartTime = Date.now();
+    console.log(`[MacropadHandlers] ========================================`);
+    console.log(`[MacropadHandlers] 🚀 UPDATE_CONFIG REQUEST`);
+    console.log(`[MacropadHandlers] ========================================`);
+    console.log(`[MacropadHandlers]    Device ID: ${deviceId}`);
+    console.log(`[MacropadHandlers]    Config Type: ${configType}`);
+    console.log(`[MacropadHandlers]    Data type: ${typeof data}`);
+    console.log(`[MacropadHandlers]    Data keys: ${data && typeof data === 'object' ? Object.keys(data).join(', ') : 'N/A'}`);
+    
     try {
+      // Validate JSON before sending
+      let jsonString: string;
+      try {
+        jsonString = JSON.stringify(data);
+        console.log(`[MacropadHandlers] ✅ JSON validation passed (${jsonString.length} bytes)`);
+      } catch (jsonError) {
+        const errorMsg = `Invalid JSON data: ${jsonError instanceof Error ? jsonError.message : 'Unknown JSON error'}`;
+        console.error(`[MacropadHandlers] ❌ JSON validation failed: ${errorMsg}`);
+        return { success: false, error: errorMsg };
+      }
+
       const portPath = getSerialPortPath(deviceId);
+      console.log(`[MacropadHandlers]    Serial port path: ${portPath || '(none - will use WiFi)'}`);
       
+      // Prefer serial communication when available (new protocol is more reliable)
       if (portPath) {
-        // Use serial communication
-        const serialComm = getSerialComm(portPath);
-        await serialComm.connect();
-        const filename = `${configType}.json`;
-        const success = await serialComm.writeConfig(filename, data);
-        return { success, error: success ? undefined : 'Update failed' };
-      } else {
-        // Assume WiFi
+        console.log(`[MacropadHandlers] ─────────────────────────────────────`);
+        console.log(`[MacropadHandlers] 📡 Using SERIAL communication`);
+        console.log(`[MacropadHandlers] ─────────────────────────────────────`);
+        // Use serial communication with JSON protocol commands
+        try {
+          console.log(`[MacropadHandlers]    Step 1: Getting SerialCommunication instance for ${portPath}`);
+          const serialComm = getSerialComm(portPath);
+          
+          console.log(`[MacropadHandlers]    Step 2: Connecting to serial port...`);
+          const connected = await serialComm.connect();
+          if (!connected) {
+            throw new Error('Failed to connect to serial port');
+          }
+          console.log(`[MacropadHandlers]    ✅ Connected to serial port`);
+          
+          // Map configType to the correct JSON protocol command
+          const commandMap: Record<string, string> = {
+            'actions': 'actions:load',
+            'components': 'components:load',
+            'info': 'info:load',
+            'leds': 'leds:load',
+            'reports': 'reports:load',
+            'display': 'display:load',
+          };
+          
+          const command = commandMap[configType];
+          if (!command) {
+            throw new Error(`Update not supported for config type: ${configType}`);
+          }
+          
+          console.log(`[MacropadHandlers]    Step 3: Sending ${command} command with data`);
+          console.log(`[MacropadHandlers]    Data size: ${jsonString.length} bytes`);
+          
+          // Normalize action data: convert hex string reports to integers
+          // This is more reliable than hex strings and matches the protocol's auto-conversion
+          let normalizedData = data;
+          if (configType === 'actions') {
+            normalizedData = normalizeActionData(data);
+            console.log(`[MacropadHandlers] 🔄 Normalized actions data (converted hex strings to integers)`);
+          }
+          
+          // Wrap data in the format expected by the protocol
+          // For actions:load, the format is: { "command": "actions:load", "data": { "actions": {...} } }
+          const wrappedData: any = {};
+          wrappedData[configType] = normalizedData;
+          
+          // Use actions:load, components:load, etc. commands which accept data directly
+          const response = await (serialComm as any).sendJsonCommand({
+            command: command,
+            data: wrappedData,
+          });
+          
+          console.log(`[MacropadHandlers]    Step 4: Received response`);
+          console.log(`[MacropadHandlers]    Status: ${response.status}`);
+          
+          if (response.status === 'ok') {
+            const elapsed = Date.now() - updateStartTime;
+            console.log(`[MacropadHandlers] ========================================`);
+            console.log(`[MacropadHandlers] ✅ UPDATE_CONFIG SUCCESS`);
+            console.log(`[MacropadHandlers]    Elapsed time: ${elapsed}ms`);
+            console.log(`[MacropadHandlers]    Config type: ${configType}`);
+            console.log(`[MacropadHandlers]    Command: ${command}`);
+            console.log(`[MacropadHandlers] ========================================`);
+            return { success: true };
+          } else {
+            const elapsed = Date.now() - updateStartTime;
+            const errorMsg = response.error?.message || response.error?.code || 'Failed to update configuration';
+            console.error(`[MacropadHandlers] ========================================`);
+            console.error(`[MacropadHandlers] ❌ UPDATE_CONFIG FAILED (serial)`);
+            console.error(`[MacropadHandlers]    Elapsed time: ${elapsed}ms`);
+            console.error(`[MacropadHandlers]    Error: ${errorMsg}`);
+            console.error(`[MacropadHandlers] ========================================`);
+            return { 
+              success: false, 
+              error: errorMsg
+            };
+          }
+        } catch (error) {
+          const errorMsg = error instanceof Error ? error.message : 'Unknown error';
+          const errorStack = error instanceof Error ? error.stack : '(no stack)';
+          console.error(`[MacropadHandlers] ❌ Error writing config via serial:`, errorMsg);
+          console.error(`[MacropadHandlers]    Stack: ${errorStack}`);
+          // Fall back to WiFi if serial fails
+          console.log(`[MacropadHandlers] 🔄 Falling back to WiFi for ${configType}`);
+        }
+      }
+      
+      // Fallback to WiFi if no serial port or serial failed
+      console.log(`[MacropadHandlers] ─────────────────────────────────────`);
+      console.log(`[MacropadHandlers] 📡 Using WIFI communication`);
+      console.log(`[MacropadHandlers] ─────────────────────────────────────`);
+      try {
         const api = getWiFiAPI(deviceId);
         
         let success = false;
         switch (configType) {
           case 'actions':
+            console.log(`[MacropadHandlers]    Updating actions via WiFi...`);
             success = await api.updateActions(data);
             break;
           case 'leds':
+            console.log(`[MacropadHandlers]    Updating LEDs via WiFi...`);
             success = await api.updateLeds(data);
             break;
           default:
+            const elapsed = Date.now() - updateStartTime;
+            console.error(`[MacropadHandlers] ❌ UPDATE_CONFIG FAILED: Unsupported config type`);
+            console.error(`[MacropadHandlers]    Elapsed time: ${elapsed}ms`);
             return { success: false, error: `Update not supported for config type: ${configType}` };
         }
 
+        const elapsed = Date.now() - updateStartTime;
+        if (success) {
+          console.log(`[MacropadHandlers] ========================================`);
+          console.log(`[MacropadHandlers] ✅ UPDATE_CONFIG SUCCESS (WiFi)`);
+          console.log(`[MacropadHandlers]    Elapsed time: ${elapsed}ms`);
+          console.log(`[MacropadHandlers] ========================================`);
+        } else {
+          console.error(`[MacropadHandlers] ========================================`);
+          console.error(`[MacropadHandlers] ❌ UPDATE_CONFIG FAILED (WiFi)`);
+          console.error(`[MacropadHandlers]    Elapsed time: ${elapsed}ms`);
+          console.error(`[MacropadHandlers] ========================================`);
+        }
         return { success, error: success ? undefined : 'Update failed' };
+      } catch (error) {
+        const errorMsg = error instanceof Error ? error.message : 'Unknown error';
+        const elapsed = Date.now() - updateStartTime;
+        console.error(`[MacropadHandlers] ❌ Error updating config via WiFi:`, errorMsg);
+        console.error(`[MacropadHandlers]    Elapsed time: ${elapsed}ms`);
+        return { success: false, error: errorMsg };
       }
     } catch (error) {
-      console.error(`Error updating config ${configType}:`, error);
-      return { success: false, error: error instanceof Error ? error.message : 'Unknown error' };
+      const errorMsg = error instanceof Error ? error.message : 'Unknown error';
+      const errorStack = error instanceof Error ? error.stack : '(no stack)';
+      const elapsed = Date.now() - updateStartTime;
+      console.error(`[MacropadHandlers] ========================================`);
+      console.error(`[MacropadHandlers] ❌ UPDATE_CONFIG EXCEPTION`);
+      console.error(`[MacropadHandlers]    Elapsed time: ${elapsed}ms`);
+      console.error(`[MacropadHandlers]    Error: ${errorMsg}`);
+      console.error(`[MacropadHandlers]    Stack: ${errorStack}`);
+      console.error(`[MacropadHandlers] ========================================`);
+      return { success: false, error: errorMsg };
     }
   });
 
@@ -485,22 +744,107 @@ export function setupMacropadHandlers() {
     }
   });
 
-  // Serial command sending
-  ipcMain.handle('macropad:sendSerialCommand', async (_, deviceId: string, command: string) => {
+  // Serial command sending (JSON protocol)
+  ipcMain.handle('macropad:sendSerialCommand', async (_, deviceId: string, command: string, params?: any) => {
     try {
       const portPath = getSerialPortPath(deviceId);
       
       if (portPath) {
         const serialComm = getSerialComm(portPath);
         await serialComm.connect();
-        const response = await serialComm.sendRawCommand(command);
-        return { success: true, response };
+        
+        // Parse command string to determine if it's a JSON command or legacy text command
+        // Commands with colons can be:
+        // 1. JSON protocol commands (e.g., "actions:defaults", "filesystem:read")
+        // 2. Legacy format (e.g., "READ_CONFIG:filename")
+        let jsonRequest: any;
+        
+        // Normalize command (trim whitespace, ensure consistent format)
+        const normalizedCommand = command.trim();
+        
+        // Check if it's a known JSON protocol command (contains colon but is a valid command)
+        // These commands should NOT be split on the colon
+        const jsonProtocolCommands = [
+          'actions:defaults', 'actions:get', 'actions:set', 'actions:load',
+          'actions:layer:add', 'actions:layer:remove', 'actions:layer:switch', 'actions:layer:list',
+          'components:get', 'components:set', 'components:load', 'components:defaults',
+          'leds:get', 'leds:set', 'leds:load', 'leds:defaults',
+          'info:get', 'info:set', 'info:load', 'info:defaults',
+          'reports:get', 'reports:set', 'reports:load', 'reports:defaults',
+          'display:get', 'display:set', 'display:load', 'display:defaults',
+          'filesystem:list', 'filesystem:read', 'filesystem:write',
+          'config:get', 'config:set', 'config:list', 'config:replace', 'config:load',
+          'commands:list', 'hid:send', 'reset', 'ping', 'identify',
+        ];
+        
+        // Check if normalized command matches any JSON protocol command (case-insensitive for the command part)
+        const isJsonProtocolCommand = jsonProtocolCommands.some(cmd => 
+          normalizedCommand.toLowerCase() === cmd.toLowerCase()
+        );
+        
+        if (isJsonProtocolCommand) {
+          // It's a valid JSON protocol command - send as-is (use original command to preserve case)
+          // Merge params into the request - params should contain key, value, path, etc.
+          jsonRequest = { 
+            command: normalizedCommand,
+            ...(params && typeof params === 'object' ? params : {})
+          };
+          console.log(`[MacropadHandlers] ✅ Recognized as JSON protocol command: ${normalizedCommand}`);
+          console.log(`[MacropadHandlers]    Params received:`, params);
+          console.log(`[MacropadHandlers]    Params type:`, typeof params);
+        } else if (normalizedCommand.includes(':')) {
+          // Legacy format - convert to JSON
+          const [cmd, ...args] = command.split(':');
+          const arg = args.join(':'); // Rejoin in case filename contains colons
+          
+          // Map legacy commands to JSON protocol
+          if (cmd === 'READ_CONFIG') {
+            jsonRequest = { command: 'filesystem:read', path: `/config/${arg}` };
+          } else if (cmd === 'CONFIG_STATUS') {
+            // Use filesystem:list to check file status
+            jsonRequest = { command: 'filesystem:list', path: '/config' };
+          } else if (cmd === 'LIST_CONFIGS') {
+            jsonRequest = { command: 'filesystem:list', path: '/config' };
+          } else {
+            // Unknown legacy command - try to send as-is
+            jsonRequest = { command: cmd.toLowerCase(), ...(arg ? { path: arg } : {}) };
+          }
+        } else {
+          // Simple command without colon (e.g., "ping", "identify")
+          jsonRequest = { command: command.toLowerCase(), ...(params || {}) };
+        }
+        
+        console.log(`[MacropadHandlers] 📤 Sending serial command (JSON protocol):`);
+        console.log(`[MacropadHandlers]    Device: ${deviceId}`);
+        console.log(`[MacropadHandlers]    Command: ${command}`);
+        console.log(`[MacropadHandlers]    JSON Request:`, JSON.stringify(jsonRequest, null, 2));
+        
+        // Use sendJsonCommand for JSON protocol
+        const response = await (serialComm as any).sendJsonCommand(jsonRequest);
+        
+        console.log(`[MacropadHandlers] 📥 Received serial command response:`);
+        console.log(`[MacropadHandlers]    Status: ${response.status}`);
+        console.log(`[MacropadHandlers]    Response:`, JSON.stringify(response, null, 2));
+        
+        if (response.status === 'ok') {
+          return { success: true, response: response };
+        } else if (response.status === 'error') {
+          const errorMsg = response.error?.message || response.error?.code || 'Command failed';
+          return { success: false, error: errorMsg };
+        } else {
+          return { success: true, response: response };
+        }
       } else {
         return { success: false, error: 'Commands only available for serial devices' };
       }
     } catch (error) {
-      console.error('Error sending serial command:', error);
-      return { success: false, error: error instanceof Error ? error.message : 'Unknown error' };
+      console.error('[MacropadHandlers] ❌ Error sending serial command:', error);
+      const errorMsg = error instanceof Error ? error.message : 'Unknown error';
+      // Check if it's a timeout
+      if (errorMsg.includes('timeout')) {
+        return { success: false, error: `Command timeout: ${errorMsg}` };
+      }
+      return { success: false, error: errorMsg };
     }
   });
 
@@ -575,6 +919,107 @@ export function setupMacropadHandlers() {
       return { success: false, error: 'Logs not active' };
     } catch (error) {
       console.error('Error stopping logs:', error);
+      return { success: false, error: error instanceof Error ? error.message : 'Unknown error' };
+    }
+  });
+
+  // Device connection management
+  ipcMain.handle('macropad:connect', async (_, deviceId: string, portPath: string) => {
+    try {
+      // Use existing getSerialComm function which handles connection management
+      const serialComm = getSerialComm(portPath);
+
+      const connected = await serialComm.connect();
+      if (connected) {
+        // Connection is already cached by getSerialComm using portPath as key
+        console.log(`[IPC] Connected to device ${deviceId} on ${portPath}`);
+        return { success: true };
+      } else {
+        return { success: false, error: 'Failed to connect to device' };
+      }
+    } catch (error) {
+      console.error('Error connecting to device:', error);
+      return { success: false, error: error instanceof Error ? error.message : 'Unknown error' };
+    }
+  });
+
+  ipcMain.handle('macropad:disconnect', async (_, deviceId: string) => {
+    try {
+      // Get port path and disconnect
+      const portPath = getSerialPortPath(deviceId);
+      if (portPath) {
+        const serialComm = activeSerialConnections.get(portPath);
+        if (serialComm) {
+          await serialComm.disconnect();
+          activeSerialConnections.delete(portPath);
+          console.log(`[IPC] Disconnected from device ${deviceId} on ${portPath}`);
+        }
+      }
+      return { success: true };
+    } catch (error) {
+      console.error('Error disconnecting from device:', error);
+      return { success: false, error: error instanceof Error ? error.message : 'Unknown error' };
+    }
+  });
+
+  ipcMain.handle('macropad:pingDevice', async (_, deviceId: string) => {
+    try {
+      const portPath = getSerialPortPath(deviceId);
+      
+      if (!portPath) {
+        return { success: false, error: 'No serial port assigned to device' };
+      }
+
+      const isAlive = await SerialDiscovery.pingDevice(portPath);
+      return { success: true, alive: isAlive };
+    } catch (error) {
+      console.error('Error pinging device:', error);
+      return { success: false, error: error instanceof Error ? error.message : 'Unknown error' };
+    }
+  });
+
+  ipcMain.handle('macropad:forceReconnect', async (_, deviceId: string) => {
+    try {
+      const portPath = getSerialPortPath(deviceId);
+      
+      if (!portPath) {
+        return { success: false, error: 'No serial port assigned to device' };
+      }
+
+      // Disconnect existing connection if any
+      const existingComm = activeSerialConnections.get(portPath);
+      if (existingComm) {
+        await existingComm.disconnect();
+        activeSerialConnections.delete(portPath);
+      }
+
+      // Reconnect
+      const serialCommNew = getSerialComm(portPath);
+      const connected = await serialCommNew.connect();
+      
+      if (connected) {
+        console.log(`[IPC] Force reconnected to device ${deviceId} on ${portPath}`);
+        return { success: true };
+      } else {
+        return { success: false, error: 'Failed to reconnect to device' };
+      }
+    } catch (error) {
+      console.error('Error forcing reconnection:', error);
+      return { success: false, error: error instanceof Error ? error.message : 'Unknown error' };
+    }
+  });
+
+  ipcMain.handle('macropad:getConnectionStates', async () => {
+    try {
+      // Return basic connection state info
+      const states = Array.from(activeSerialConnections.keys()).map(deviceId => ({
+        deviceId,
+        status: 'connected' as const,
+        lastSeen: Date.now()
+      }));
+      return { success: true, states };
+    } catch (error) {
+      console.error('Error getting connection states:', error);
       return { success: false, error: error instanceof Error ? error.message : 'Unknown error' };
     }
   });

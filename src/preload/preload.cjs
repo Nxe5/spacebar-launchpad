@@ -93,9 +93,16 @@ const electronAPI = {
     stopLogs: (deviceId) => ipcRenderer.invoke('macropad:stopLogs', deviceId),
     
     // Serial commands
-    sendSerialCommand: (deviceId, command) => ipcRenderer.invoke('macropad:sendSerialCommand', deviceId, command),
+    sendSerialCommand: (deviceId, command, params) => ipcRenderer.invoke('macropad:sendSerialCommand', deviceId, command, params),
     setBaudRate: (deviceId, baudRate) => ipcRenderer.invoke('macropad:setBaudRate', deviceId, baudRate),
-    
+
+    // Device connection management
+    connect: (deviceId, portPath) => ipcRenderer.invoke('macropad:connect', deviceId, portPath),
+    disconnect: (deviceId) => ipcRenderer.invoke('macropad:disconnect', deviceId),
+    pingDevice: (deviceId) => ipcRenderer.invoke('macropad:pingDevice', deviceId),
+    forceReconnect: (deviceId) => ipcRenderer.invoke('macropad:forceReconnect', deviceId),
+    getConnectionStates: () => ipcRenderer.invoke('macropad:getConnectionStates'),
+
     // Port management
     listSerialPorts: () => ipcRenderer.invoke('macropad:listSerialPorts'),
     assignSerialPort: (deviceId, portPath) => ipcRenderer.invoke('macropad:assignSerialPort', deviceId, portPath),

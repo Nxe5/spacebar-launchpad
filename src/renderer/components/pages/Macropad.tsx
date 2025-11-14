@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useAppStore } from '../../store/appStore';
 import { MacropadProvider } from '../../contexts/MacropadContext';
+import { webSerialService } from '../../services/WebSerialService';
 import type {
   ComponentsConfig,
   ActionsConfig,
@@ -87,7 +88,7 @@ const keyboardLayout = [
   ],
   // Third letter row
   [
-    { key: 'shift', label: '⇧', width: 2.25 },
+    { key: 'shift-left', label: '⇧', width: 2.25 },
     { key: 'z', label: 'Z', width: 1 },
     { key: 'x', label: 'X', width: 1 },
     { key: 'c', label: 'C', width: 1 },
@@ -98,17 +99,17 @@ const keyboardLayout = [
     { key: ',', label: ',', width: 1 },
     { key: '.', label: '.', width: 1 },
     { key: '/', label: '/', width: 1 },
-    { key: 'shift', label: '⇧', width: 2.75 },
+    { key: 'shift-right', label: '⇧', width: 2.75 },
   ],
   // Bottom row
   [
-    { key: 'ctrl', label: '⌃', width: 1.25 },
-    { key: 'alt', label: '⌥', width: 1.25 },
-    { key: 'cmd', label: '⌘', width: 1.25 },
+    { key: 'ctrl-left', label: '⌃', width: 1.25 },
+    { key: 'alt-left', label: '⌥', width: 1.25 },
+    { key: 'cmd-left', label: '⌘', width: 1.25 },
     { key: 'space', label: 'Space', width: 5 },
-    { key: 'cmd', label: '⌘', width: 1.25 },
-    { key: 'alt', label: '⌥', width: 1.25 },
-    { key: 'ctrl', label: '⌃', width: 1.25 },
+    { key: 'cmd-right', label: '⌘', width: 1.25 },
+    { key: 'alt-right', label: '⌥', width: 1.25 },
+    { key: 'ctrl-right', label: '⌃', width: 1.25 },
   ],
 ];
 
@@ -182,19 +183,83 @@ const extendedKeysLayout = [
 
 function Macropad() {
   const { selectedDevice } = useAppStore();
+  const [serialConnected, setSerialConnected] = useState(false);
+  const [connectingSerial, setConnectingSerial] = useState(false);
+
+  // Check connection status on mount and when selectedDevice changes
+  useEffect(() => {
+    setSerialConnected(webSerialService.isConnected());
+  }, [selectedDevice]);
+
+  // Connect to serial port
+  const connectSerial = async () => {
+    if (!('serial' in navigator)) {
+      setError('Web Serial API is not supported in this browser');
+      return;
+    }
+
+    setConnectingSerial(true);
+    setError(null);
+
+    try {
+      const port = await webSerialService.requestPort();
+      const connected = await webSerialService.connect(port);
+      
+      if (connected) {
+        setSerialConnected(true);
+        console.log('[Macropad] ✅ Connected to serial port via Web Serial API');
+      } else {
+        setError('Failed to connect to serial port');
+        setSerialConnected(false);
+      }
+    } catch (error) {
+      const errorMsg = error instanceof Error ? error.message : 'Unknown error';
+      console.error('[Macropad] Error connecting to serial port:', errorMsg);
+      setError(`Failed to connect: ${errorMsg}`);
+      setSerialConnected(false);
+    } finally {
+      setConnectingSerial(false);
+    }
+  };
+
+  // Disconnect from serial port
+  const disconnectSerial = async () => {
+    try {
+      await webSerialService.disconnect();
+      setSerialConnected(false);
+      console.log('[Macropad] ✅ Disconnected from serial port');
+    } catch (error) {
+      const errorMsg = error instanceof Error ? error.message : 'Unknown error';
+      console.error('[Macropad] Error disconnecting from serial port:', errorMsg);
+      setError(`Failed to disconnect: ${errorMsg}`);
+    }
+  };
   const [components, setComponents] = useState<ComponentsConfig | null>(null);
   const [actions, setActions] = useState<ActionsConfig | null>(null);
   const [originalActions, setOriginalActions] = useState<ActionsConfig | null>(null);
+  const [originalFirmwareConfig, setOriginalFirmwareConfig] = useState<any>(null); // Store original firmware format
   const [macros, setMacros] = useState<Macro[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selectedComponent, setSelectedComponent] = useState<string | null>(null);
-  const [activeLayer, setActiveLayer] = useState<string>('layer-config');
+  
+  // Clear selected keys when component changes
+  const handleComponentSelect = (componentId: string | null) => {
+    setSelectedComponent(componentId);
+    setSelectedKeys(new Set()); // Clear selected keys when switching components
+  };
+  const [activeLayer, setActiveLayer] = useState<string>('default-actions-layer');
   const [activeTab, setActiveTab] = useState<ConfigTab>('keyboard');
   const [activeEncoderTab, setActiveEncoderTab] = useState<EncoderTab>('clockwise');
-  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
   const [pendingChanges, setPendingChanges] = useState<Set<string>>(new Set());
   const [saving, setSaving] = useState(false);
+  const [saveModal, setSaveModal] = useState<{
+    show: boolean;
+    success: boolean;
+    message: string;
+    details?: string;
+  }>({ show: false, success: false, message: '' });
 
   const GRID_ROWS = 5;
   const GRID_COLS = 5;
@@ -275,13 +340,99 @@ function Macropad() {
     [JSON.stringify(['0x00', '0x00', '0x49', '0x00', '0x00', '0x00', '0x00', '0x00'])]: 'Insert',
   };
 
-  // Key mappings (simplified - full version would have all keys)
+  // HID modifier bits
+  const HID_MODIFIERS = {
+    LEFT_CTRL: 0x01,
+    LEFT_SHIFT: 0x02,
+    LEFT_ALT: 0x04,
+    LEFT_GUI: 0x08,
+    RIGHT_CTRL: 0x10,
+    RIGHT_SHIFT: 0x20,
+    RIGHT_ALT: 0x40,
+    RIGHT_GUI: 0x80,
+  };
+
+  // Key mappings - lowercase letters and other keys
+  // Format: [modifiers, reserved, keycode, ...]
   const keyToHID: Record<string, string[]> = {
+    // Letters (lowercase)
     a: ['0x00', '0x00', '0x04', '0x00', '0x00', '0x00', '0x00', '0x00'],
     b: ['0x00', '0x00', '0x05', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    c: ['0x00', '0x00', '0x06', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    d: ['0x00', '0x00', '0x07', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    e: ['0x00', '0x00', '0x08', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    f: ['0x00', '0x00', '0x09', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    g: ['0x00', '0x00', '0x0A', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    h: ['0x00', '0x00', '0x0B', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    i: ['0x00', '0x00', '0x0C', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    j: ['0x00', '0x00', '0x0D', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    k: ['0x00', '0x00', '0x0E', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    l: ['0x00', '0x00', '0x0F', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    m: ['0x00', '0x00', '0x10', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    n: ['0x00', '0x00', '0x11', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    o: ['0x00', '0x00', '0x12', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    p: ['0x00', '0x00', '0x13', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    q: ['0x00', '0x00', '0x14', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    r: ['0x00', '0x00', '0x15', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    s: ['0x00', '0x00', '0x16', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    t: ['0x00', '0x00', '0x17', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    u: ['0x00', '0x00', '0x18', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    v: ['0x00', '0x00', '0x19', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    w: ['0x00', '0x00', '0x1A', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    x: ['0x00', '0x00', '0x1B', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    y: ['0x00', '0x00', '0x1C', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    z: ['0x00', '0x00', '0x1D', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    // Numbers
+    '1': ['0x00', '0x00', '0x1E', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    '2': ['0x00', '0x00', '0x1F', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    '3': ['0x00', '0x00', '0x20', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    '4': ['0x00', '0x00', '0x21', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    '5': ['0x00', '0x00', '0x22', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    '6': ['0x00', '0x00', '0x23', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    '7': ['0x00', '0x00', '0x24', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    '8': ['0x00', '0x00', '0x25', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    '9': ['0x00', '0x00', '0x26', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    '0': ['0x00', '0x00', '0x27', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    // Special keys
     enter: ['0x00', '0x00', '0x28', '0x00', '0x00', '0x00', '0x00', '0x00'],
     esc: ['0x00', '0x00', '0x29', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    backspace: ['0x00', '0x00', '0x2A', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    tab: ['0x00', '0x00', '0x2B', '0x00', '0x00', '0x00', '0x00', '0x00'],
     space: ['0x00', '0x00', '0x2C', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    '-': ['0x00', '0x00', '0x2D', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    '=': ['0x00', '0x00', '0x2E', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    '[': ['0x00', '0x00', '0x2F', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    ']': ['0x00', '0x00', '0x30', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    '\\': ['0x00', '0x00', '0x31', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    ';': ['0x00', '0x00', '0x33', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    "'": ['0x00', '0x00', '0x34', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    '`': ['0x00', '0x00', '0x35', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    ',': ['0x00', '0x00', '0x36', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    '.': ['0x00', '0x00', '0x37', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    '/': ['0x00', '0x00', '0x38', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    // Modifiers
+    'shift-left': ['0x02', '0x00', '0x00', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    'shift-right': ['0x20', '0x00', '0x00', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    'ctrl-left': ['0x01', '0x00', '0x00', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    'ctrl-right': ['0x10', '0x00', '0x00', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    'alt-left': ['0x04', '0x00', '0x00', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    'alt-right': ['0x40', '0x00', '0x00', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    'cmd-left': ['0x08', '0x00', '0x00', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    'cmd-right': ['0x80', '0x00', '0x00', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    caps: ['0x00', '0x00', '0x39', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    // Function keys
+    f1: ['0x00', '0x00', '0x3A', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    f2: ['0x00', '0x00', '0x3B', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    f3: ['0x00', '0x00', '0x3C', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    f4: ['0x00', '0x00', '0x3D', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    f5: ['0x00', '0x00', '0x3E', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    f6: ['0x00', '0x00', '0x3F', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    f7: ['0x00', '0x00', '0x40', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    f8: ['0x00', '0x00', '0x41', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    f9: ['0x00', '0x00', '0x42', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    f10: ['0x00', '0x00', '0x43', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    f11: ['0x00', '0x00', '0x44', '0x00', '0x00', '0x00', '0x00', '0x00'],
+    f12: ['0x00', '0x00', '0x45', '0x00', '0x00', '0x00', '0x00', '0x00'],
   };
 
   const mouseControls = {
@@ -439,23 +590,18 @@ function Macropad() {
     setLoading(true); // Set loading after data is set
 
     try {
-      // Check if device is connected
-      if (!selectedDevice?.connected || !selectedDevice?.serialPort) {
-        // Device not connected - keep mock data, don't show error
-        setLoading(false);
-        return;
-      }
-
-      if (window.electronAPI?.macropad) {
-        // Try to load config from device
+      // Use Web Serial API if available, otherwise fall back to IPC
+      if ('serial' in navigator && webSerialService.isConnected()) {
+        // Use Web Serial API directly
         try {
-          const configResult = await window.electronAPI.macropad.getConfig(
-            selectedDevice.id,
-            'components'
-          );
-          if (configResult.success && configResult.data) {
+          console.log('[Macropad] Using Web Serial API to load config');
+          
+          // Load components
+          const componentsData = await webSerialService.getConfig('components');
+          if (componentsData) {
             // Transform device format (snake_case) to component format (camelCase)
-            const deviceComponents = configResult.data;
+            // This is for display only - components JSON is never modified
+            const deviceComponents = componentsData;
             console.log(
               '[Macropad] Raw components data from device:',
               JSON.stringify(deviceComponents, null, 2)
@@ -494,26 +640,41 @@ function Macropad() {
               setComponents(deviceComponents);
             } else {
               console.warn('[Macropad] Unexpected components data structure, keeping mock data');
-              // Keep mock data already set
             }
           } else {
             // Fallback to mock data if config load fails
-            console.warn('Failed to load components, using mock data:', configResult.error);
-            // Keep mock data already set
+            console.warn('Failed to load components, using mock data');
           }
 
-          const actionsResult = await window.electronAPI.macropad.getConfig(
-            selectedDevice.id,
-            'actions'
-          );
-          if (actionsResult.success && actionsResult.data) {
+          // Load actions
+          const actionsData = await webSerialService.getConfig('actions');
+          console.log('[Macropad] Actions getConfig result:', {
+            hasData: !!actionsData,
+          });
+          
+          if (actionsData) {
             try {
-              // Transform device format to component format
-              const deviceActions = actionsResult.data;
+              // Store the original firmware config (for merging on save)
+              const deviceActions = actionsData;
+              
               console.log(
                 '[Macropad] Raw actions data from device:',
                 JSON.stringify(deviceActions, null, 2)
               );
+
+              // CRITICAL: Validate that we actually got actions data, not device info or something else
+              // Device info has fields like "name", "manufacturer", "model", "version", "build"
+              // Actions should have "actions" property with "layers" array
+              const hasDeviceInfoFields = deviceActions.name || deviceActions.manufacturer || deviceActions.model;
+              const hasActionsStructure = deviceActions.actions && (deviceActions.actions.layers || typeof deviceActions.actions === 'object');
+              
+              if (hasDeviceInfoFields && !hasActionsStructure) {
+                console.error('[Macropad] ERROR: Received device info instead of actions config!');
+                console.error('[Macropad] This usually means the device returned info.json instead of actions.json');
+                throw new Error('Device returned device info instead of actions configuration. The actions.json file may be missing or the device is returning the wrong file.');
+              }
+
+              setOriginalFirmwareConfig(JSON.parse(JSON.stringify(deviceActions))); // Deep copy of raw firmware format
 
               const transformedActions: ActionsConfig = {
                 actions: {},
@@ -532,7 +693,19 @@ function Macropad() {
                 for (const layer of actionsData.layers) {
                   const layerName = layer['layer-name'] || 'default-actions-layer';
                   if (layer['layer-config']) {
-                    transformedActions.actions[layerName] = layer['layer-config'];
+                    // Clean up the layer-config: remove buttonPress from encoder if it exists at wrong level
+                    const cleanedLayerConfig: any = {};
+                    Object.keys(layer['layer-config']).forEach(componentId => {
+                      const action = layer['layer-config'][componentId];
+                      if (action.type === 'encoder' && action.buttonPress) {
+                        // Encoder buttonPress should be preserved but ensure structure is correct
+                        // The firmware expects encoder to have clockwise/counterclockwise, buttonPress is for the button
+                        cleanedLayerConfig[componentId] = action;
+                      } else {
+                        cleanedLayerConfig[componentId] = action;
+                      }
+                    });
+                    transformedActions.actions[layerName] = cleanedLayerConfig;
                   }
                   // Track the first layer name for fallback
                   if (!firstActiveLayerName) {
@@ -540,14 +713,23 @@ function Macropad() {
                   }
                   // Set active layer to the first active layer found
                   if (layer.active && !foundActiveLayer) {
+                    console.log(`[Macropad] Found active layer: ${layerName}`);
                     setActiveLayer(layerName);
                     foundActiveLayer = true;
                   }
                 }
                 // If no active layer was found, use the first layer
                 if (!foundActiveLayer && firstActiveLayerName) {
+                  console.log(`[Macropad] No active layer found, using first layer: ${firstActiveLayerName}`);
                   setActiveLayer(firstActiveLayerName);
+                } else if (foundActiveLayer) {
+                  // activeLayer was set in the loop, but we need to log the actual value
+                  // The setActiveLayer call happens inside the loop, so we'll log after
                 }
+                
+                // Log all available layers for dropdown
+                const allLayerNames = Object.keys(transformedActions.actions);
+                console.log(`[Macropad] Available layers for dropdown:`, allLayerNames);
               } else if (
                 actionsData &&
                 typeof actionsData === 'object' &&
@@ -572,10 +754,34 @@ function Macropad() {
               // Only update actions if transformation was successful and we have at least one layer
               const hasLayers = Object.keys(transformedActions.actions).length > 0;
               if (hasLayers) {
+                const layerNames = Object.keys(transformedActions.actions);
                 console.log(
-                  '[Macropad] Transformed actions:',
-                  Object.keys(transformedActions.actions)
+                  `[Macropad] Loaded ${layerNames.length} layer(s):`,
+                  layerNames,
+                  `Active layer: ${activeLayer}`
                 );
+                // Count total actions across all layers
+                const totalActions = layerNames.reduce((count, layer) => {
+                  return count + Object.keys(transformedActions.actions[layer] || {}).length;
+                }, 0);
+                console.log(`[Macropad] Total actions loaded: ${totalActions}`);
+                
+                // Log the complete transformed actions configuration
+                console.log(
+                  '[Macropad] Complete loaded actions configuration:',
+                  JSON.stringify(transformedActions, null, 2)
+                );
+                
+                // Log a summary of actions per layer
+                layerNames.forEach(layerName => {
+                  const layerActions = transformedActions.actions[layerName];
+                  const actionCount = Object.keys(layerActions || {}).length;
+                  console.log(
+                    `[Macropad] Layer "${layerName}": ${actionCount} action(s)`,
+                    actionCount > 0 ? Object.keys(layerActions) : 'no actions'
+                  );
+                });
+                
                 setActions(transformedActions);
                 setOriginalActions(JSON.parse(JSON.stringify(transformedActions)));
               } else {
@@ -586,19 +792,125 @@ function Macropad() {
               }
             } catch (transformError) {
               console.error('[Macropad] Error transforming actions data:', transformError);
-              console.error('[Macropad] Device actions data:', actionsResult.data);
+              console.error('[Macropad] Device actions data:', actionsData);
+              setError(transformError instanceof Error ? transformError.message : 'Failed to load actions configuration');
               // Keep initial actions already set - don't overwrite with empty object
             }
           } else {
             // Keep initial actions already set
-            console.warn('Failed to load actions, using empty actions:', actionsResult.error);
+            console.warn('Failed to load actions, using empty actions');
+            setError(`Failed to load actions configuration`);
           }
         } catch (err) {
-          console.error('Error loading config, using mock data:', err);
-          // Keep mock data already set - don't set error state to avoid blank screen
+          console.error('Error loading config via Web Serial, falling back to IPC:', err);
+          // Fall through to IPC fallback
+        }
+      } else if (window.electronAPI?.macropad) {
+        // Fallback to IPC if Web Serial not available or not connected
+        try {
+          // NOTE: Components are READ-ONLY - we only load them for display, never save/reset them
+          // Pass serialPort if available, otherwise use deviceId (backend will handle lookup)
+          const deviceIdentifier = selectedDevice?.serialPort || selectedDevice?.id;
+          
+          if (!deviceIdentifier) {
+            console.warn('[Macropad] No device identifier available');
+            setLoading(false);
+            return;
+          }
+          
+          const configResult = await window.electronAPI.macropad.getConfig(
+            deviceIdentifier,
+            'components'
+          );
+          
+          if (configResult.success && configResult.data) {
+            // Transform device format (snake_case) to component format (camelCase)
+            // This is for display only - components JSON is never modified
+            const deviceComponents = configResult.data;
+            
+            // Device format: { components: [{ id, type, size: {rows, columns}, start_location: {row, column}, with_button, ... }] }
+            // Component format: { components: [{ id, type, size: {rows, columns}, startLocation: {row, column}, withButton, ... }] }
+            if (deviceComponents.components && Array.isArray(deviceComponents.components)) {
+              const transformedComponents = deviceComponents.components.map((comp: any) => ({
+                id: comp.id,
+                type: comp.type,
+                size: {
+                  rows: comp.size?.rows || comp.size?.Rows || 1,
+                  columns: comp.size?.columns || comp.size?.Columns || 1,
+                },
+                startLocation: comp.start_location
+                  ? {
+                      row: comp.start_location.row ?? comp.start_location.Row ?? 0,
+                      column: comp.start_location.column ?? comp.start_location.Column ?? 0,
+                    }
+                  : comp.startLocation || { row: 0, column: 0 },
+                withButton: comp.with_button ?? comp.withButton ?? false,
+                ...(comp.configuration && { configuration: comp.configuration }),
+                ...(comp.mechanical && { mechanical: comp.mechanical }),
+                ...(comp.as5600 && { as5600: comp.as5600 }),
+              }));
+
+              setComponents({ components: transformedComponents });
+            } else if (deviceComponents.components) {
+              // Already in correct format, use directly
+              setComponents(deviceComponents);
+            }
+          }
+
+          // Load actions via IPC
+          const actionsResult = await window.electronAPI.macropad.getConfig(
+            deviceIdentifier,
+            'actions'
+          );
+          
+          if (actionsResult.success && actionsResult.data) {
+            const deviceActions = actionsResult.data;
+            
+            // Transform actions (same logic as Web Serial path)
+            setOriginalFirmwareConfig(JSON.parse(JSON.stringify(deviceActions)));
+            
+            const transformedActions: ActionsConfig = {
+              actions: {},
+            };
+            
+            const actionsData = deviceActions.actions || deviceActions;
+            
+            if (actionsData?.layers && Array.isArray(actionsData.layers)) {
+              for (const layer of actionsData.layers) {
+                const layerName = layer['layer-name'] || 'default-actions-layer';
+                if (layer['layer-config']) {
+                  transformedActions.actions[layerName] = layer['layer-config'];
+                }
+                if (layer.active) {
+                  setActiveLayer(layerName);
+                }
+              }
+              
+              if (Object.keys(transformedActions.actions).length > 0) {
+                setActions(transformedActions);
+                setOriginalActions(JSON.parse(JSON.stringify(transformedActions)));
+              }
+            }
+          }
+        } catch (err) {
+          console.error('Error loading config via IPC, using mock data:', err);
+          // Keep mock data already set
         }
       }
-      // If no Electron API, mock data is already set
+      
+      // Final summary of loaded configuration
+      console.log('========================================');
+      console.log('[Macropad] Configuration Load Summary:');
+      console.log(`  Components: ${components?.components?.length || 0} loaded`);
+      console.log(`  Actions: ${actions ? Object.keys(actions.actions || {}).length : 0} layer(s)`);
+      if (actions) {
+        const totalActions = Object.values(actions.actions || {}).reduce((count: number, layer: any) => {
+          return count + Object.keys(layer || {}).length;
+        }, 0);
+        console.log(`  Total Actions: ${totalActions} across all layers`);
+      }
+      console.log(`  Active Layer: ${activeLayer}`);
+      console.log('========================================');
     } catch (err) {
       console.error('Unexpected error in loadData:', err);
       // Keep mock data already set - don't set error state to avoid blank screen
@@ -622,7 +934,9 @@ function Macropad() {
   };
 
   const getComponentAction = (componentId: string) => {
-    if (!actions || !actions.actions) return null;
+    if (!actions || !actions.actions) {
+      return null;
+    }
 
     // First try the active layer
     if (actions.actions[activeLayer] && actions.actions[activeLayer][componentId]) {
@@ -658,28 +972,129 @@ function Macropad() {
     setPendingChanges(prev => new Set(prev).add(componentId));
   };
 
-  // Apply keyboard key
+  // Check if a key is a modifier
+  const isModifierKey = (key: string): boolean => {
+    return key === 'shift-left' || key === 'shift-right' ||
+           key === 'ctrl-left' || key === 'ctrl-right' ||
+           key === 'alt-left' || key === 'alt-right' ||
+           key === 'cmd-left' || key === 'cmd-right' ||
+           key === 'caps';
+  };
+
+  // Apply keyboard key with toggle behavior and shift handling
   const applyKeyboardKey = (key: string) => {
     if (!selectedComponent) return;
 
-    // Get HID report for the key (simplified - would need full mapping)
-    const hidReport = keyToHID[key] || [
-      '0x00',
-      '0x00',
-      '0x00',
-      '0x00',
-      '0x00',
-      '0x00',
-      '0x00',
-      '0x00',
+    const isModifier = isModifierKey(key);
+
+    // Toggle behavior: if key is already selected, remove it
+    if (selectedKeys.has(key)) {
+      const newSelectedKeys = new Set(selectedKeys);
+      newSelectedKeys.delete(key);
+      setSelectedKeys(newSelectedKeys);
+      
+      // If removing the only key, clear the action
+      if (newSelectedKeys.size === 0) {
+        applyActionToComponent(selectedComponent, {
+          type: 'hid',
+          buttonPress: ['0x00', '0x00', '0x00', '0x00', '0x00', '0x00', '0x00', '0x00'],
+        });
+      } else {
+        // Regenerate HID report with remaining keys
+        generateAndApplyHIDReport(newSelectedKeys);
+      }
+      return;
+    }
+
+    // Create new selected keys set
+    const newSelectedKeys = new Set(selectedKeys);
+    
+    // If selecting a regular key (not a modifier), remove all other regular keys
+    // but keep modifiers
+    if (!isModifier) {
+      // Remove all non-modifier keys
+      const keysToRemove: string[] = [];
+      newSelectedKeys.forEach(k => {
+        if (!isModifierKey(k)) {
+          keysToRemove.push(k);
+        }
+      });
+      keysToRemove.forEach(k => newSelectedKeys.delete(k));
+    }
+    
+    // Add the new key
+    newSelectedKeys.add(key);
+    setSelectedKeys(newSelectedKeys);
+    
+    // Generate and apply HID report
+    generateAndApplyHIDReport(newSelectedKeys);
+  };
+
+  // Generate HID report from selected keys and apply it
+  const generateAndApplyHIDReport = (keys: Set<string>) => {
+    if (!selectedComponent) return;
+
+    // Separate modifiers and regular keys
+    const modifiers: string[] = [];
+    const regularKeys: string[] = [];
+    
+    keys.forEach(key => {
+      if (isModifierKey(key)) {
+        modifiers.push(key);
+      } else {
+        regularKeys.push(key);
+      }
+    });
+
+    // Build modifier byte
+    let modifierByte = 0x00;
+    modifiers.forEach(mod => {
+      const modHID = keyToHID[mod];
+      if (modHID && modHID[0] !== '0x00') {
+        modifierByte |= parseInt(modHID[0], 16);
+      }
+    });
+
+    // Build HID report
+    const hidReport: string[] = [
+      `0x${modifierByte.toString(16).padStart(2, '0')}`, // Modifier byte
+      '0x00', // Reserved
+      '0x00', // Key 1
+      '0x00', // Key 2
+      '0x00', // Key 3
+      '0x00', // Key 4
+      '0x00', // Key 5
+      '0x00', // Key 6
     ];
 
+    // Add regular keys (up to 6)
+    let keyIndex = 2; // Start at byte 2 (after modifier and reserved)
+    for (const key of regularKeys) {
+      if (keyIndex >= 8) break; // Max 6 keys (bytes 2-7)
+      
+      const keyHID = keyToHID[key];
+      if (keyHID && keyHID[2] !== '0x00') {
+        // Check if shift is active and this is a letter - use capital
+        const hasShift = modifierByte & (HID_MODIFIERS.LEFT_SHIFT | HID_MODIFIERS.RIGHT_SHIFT);
+        const isLetter = /^[a-z]$/.test(key);
+        
+        if (hasShift && isLetter) {
+          // For letters with shift, the key code stays the same (lowercase code)
+          // but modifier byte already has shift set
+          hidReport[keyIndex] = keyHID[2];
+        } else {
+          // Regular key or non-letter
+          hidReport[keyIndex] = keyHID[2];
+        }
+        keyIndex++;
+      }
+    }
+
+    // Apply the HID report to the component
     applyActionToComponent(selectedComponent, {
       type: 'hid',
       buttonPress: hidReport,
     });
-
-    setSelectedKey(null);
   };
 
   // Apply macro
@@ -705,6 +1120,116 @@ function Macropad() {
     });
   };
 
+  // Reset configuration to default using actions:defaults command
+  const resetConfig = async () => {
+    const confirmed = window.confirm(
+      'Are you sure you want to reset the actions configuration to default? This will overwrite all current key bindings and layers.'
+    );
+
+    if (!confirmed) return;
+
+    if (!selectedDevice) {
+      setError('No device selected');
+      return;
+    }
+
+    setSaving(true);
+    setError(null);
+
+    try {
+      // Use Web Serial API if connected, otherwise fall back to IPC
+      let result;
+      if ('serial' in navigator && webSerialService.isConnected()) {
+        console.log('[Macropad] 📤 Sending actions:defaults command via Web Serial API');
+        try {
+          await webSerialService.resetActionsToDefaults();
+          result = { success: true };
+        } catch (error) {
+          const errorMsg = error instanceof Error ? error.message : 'Unknown error';
+          result = { success: false, error: errorMsg };
+        }
+      } else if (window.electronAPI?.macropad) {
+        // Get device identifier (prefer serialPort for serial devices)
+        const deviceIdentifier = selectedDevice.serialPort || selectedDevice.id || '';
+        
+        console.log('[Macropad] 📤 Sending actions:defaults command (JSON protocol)');
+        console.log('[Macropad]    Device:', deviceIdentifier);
+        console.log('[Macropad]    Command: actions:defaults');
+        
+        // Use sendSerialCommand to send actions:defaults command
+        // This will load actions from the defaults folder on the device
+        result = await window.electronAPI.macropad.sendSerialCommand(
+          deviceIdentifier,
+          'actions:defaults'
+        );
+      } else {
+        setError('No serial connection available');
+        setSaving(false);
+        return;
+      }
+
+      console.log('[Macropad] 📥 Received actions:defaults response:');
+      console.log('[Macropad]    Success:', result.success);
+      console.log('[Macropad]    Response:', result.response);
+      if (result.error) {
+        console.error('[Macropad]    Error:', result.error);
+      }
+
+      if (result.success) {
+        console.log('[Macropad] Actions reset to defaults successfully, reloading data...');
+        
+        // Wait a moment for the device to process the command
+        await new Promise(resolve => setTimeout(resolve, 1000));
+        
+        // Reload configuration to get the new default actions
+        try {
+          console.log('[Macropad] Starting loadData() to reload configuration...');
+          await loadData();
+          setPendingChanges(new Set());
+          
+          console.log('[Macropad] Configuration reloaded successfully');
+          
+          setSaveModal({
+            show: true,
+            success: true,
+            message: 'Configuration reset successfully!',
+            details: 'The actions configuration has been reset to default values from the device defaults folder and reloaded. All key bindings and layers have been restored.',
+          });
+        } catch (reloadError) {
+          console.error('[Macropad] Error reloading after reset:', reloadError);
+          setSaveModal({
+            show: true,
+            success: true,
+            message: 'Configuration reset, but reload failed',
+            details: `The configuration was reset to default, but we couldn't reload it to verify. Error: ${reloadError instanceof Error ? reloadError.message : 'Unknown error'}. You may need to manually reload the configuration.`,
+          });
+        }
+      } else {
+        const errorMsg = result.error || 'Failed to reset configuration';
+        console.error('[Macropad] Failed to reset config:', errorMsg);
+        setError(errorMsg);
+        setSaveModal({
+          show: true,
+          success: false,
+          message: 'Failed to reset configuration',
+          details: errorMsg,
+        });
+      }
+    } catch (err) {
+      console.error('[Macropad] ❌ Error resetting config:', err);
+      const errorMsg = err instanceof Error ? err.message : 'Unknown error';
+      setError(errorMsg);
+      setSaveModal({
+        show: true,
+        success: false,
+        message: 'Error resetting configuration',
+        details: errorMsg,
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
   // Save configuration
   const saveConfig = async () => {
     if (!actions || pendingChanges.size === 0) return;
@@ -714,18 +1239,549 @@ function Macropad() {
 
     try {
       if (window.electronAPI?.macropad) {
-        // TODO: Implement serial communication
-        const result = await window.electronAPI.macropad.updateConfig(
-          selectedDevice?.id || '',
-          'actions',
-          actions
+        // Start with the original firmware config to preserve all fields
+        const firmwareFormat: any = originalFirmwareConfig
+          ? JSON.parse(JSON.stringify(originalFirmwareConfig)) // Deep copy
+          : {
+              actions: {
+                layers: [],
+              },
+            };
+
+        // Ensure actions.layers structure exists
+        if (!firmwareFormat.actions) {
+          firmwareFormat.actions = {};
+        }
+        if (!firmwareFormat.actions.layers) {
+          firmwareFormat.actions.layers = [];
+        }
+
+        // CRITICAL: Preserve ALL layers from original config, only update the ones we've edited
+        // Create a map of layer-name to layer config for quick lookup
+        const layerMap = new Map<string, any>();
+        firmwareFormat.actions.layers.forEach((layer: any) => {
+          const layerName = layer['layer-name'];
+          if (layerName) {
+            layerMap.set(layerName, layer);
+            // Log how many actions each layer has in the original config
+            const actionCount = Object.keys(layer['layer-config'] || {}).length;
+            console.log(`[Macropad] Original layer "${layerName}" has ${actionCount} actions:`, Object.keys(layer['layer-config'] || {}));
+          }
+        });
+
+        // Track which layers we're updating (from UI state)
+        const updatedLayerNames = new Set<string>();
+
+        // CRITICAL: Like v2, we need to update ONLY the components that were actually changed
+        // But we must preserve ALL other components from the original config
+        // The UI state (actions.actions) might not have all components if they weren't loaded or edited
+        
+        // Process only layers that exist in UI state (these are the ones we might have edited)
+        if (actions.actions) {
+          Object.keys(actions.actions).forEach((layerName, index) => {
+            updatedLayerNames.add(layerName);
+            const layerConfig = actions.actions[layerName];
+
+            // Find existing layer or create new one
+            let layer = layerMap.get(layerName);
+            if (!layer) {
+              // Create new layer if it doesn't exist
+              layer = {
+                'layer-name': layerName,
+                active: index === 0, // First layer is active by default
+                'layer-config': {},
+              };
+              firmwareFormat.actions.layers.push(layer);
+              layerMap.set(layerName, layer);
+            }
+
+            // CRITICAL: Start with ALL existing actions from original config
+            // This ensures we preserve ALL actions, not just the ones in UI state
+            const existingLayerConfig = layer['layer-config'] || {};
+            const mergedLayerConfig: any = {};
+            
+            // First, copy ALL existing actions to preserve order and unedited actions
+            Object.keys(existingLayerConfig).forEach(componentId => {
+              mergedLayerConfig[componentId] = JSON.parse(JSON.stringify(existingLayerConfig[componentId])); // Deep copy
+            });
+            
+            // Then, update ONLY the components that exist in UI state (these are the ones we might have edited)
+            // Transform action format: buttonPress -> report for each component
+            Object.keys(layerConfig).forEach(componentId => {
+              const action = layerConfig[componentId];
+              const transformedAction: any = { ...action };
+
+              // For encoders, preserve the structure - encoders have clockwise, counterclockwise, and buttonPress
+              if (transformedAction.type === 'encoder') {
+                // Encoder structure is correct - just ensure nested actions use 'report' not 'buttonPress'
+                if (transformedAction.clockwise && transformedAction.clockwise.buttonPress) {
+                  transformedAction.clockwise.report = transformedAction.clockwise.buttonPress;
+                  delete transformedAction.clockwise.buttonPress;
+                }
+                if (transformedAction.counterclockwise && transformedAction.counterclockwise.buttonPress) {
+                  transformedAction.counterclockwise.report = transformedAction.counterclockwise.buttonPress;
+                  delete transformedAction.counterclockwise.buttonPress;
+                }
+                if (transformedAction.buttonPress && transformedAction.buttonPress.buttonPress) {
+                  transformedAction.buttonPress.report = transformedAction.buttonPress.buttonPress;
+                  delete transformedAction.buttonPress.buttonPress;
+                }
+                // buttonPress at encoder level is correct - don't convert it
+                
+                // Deep merge encoder actions to preserve nested structure
+                const existingAction = existingLayerConfig[componentId];
+                if (existingAction && existingAction.type === 'encoder') {
+                  mergedLayerConfig[componentId] = {
+                    ...existingAction, // Keep existing encoder structure
+                    ...transformedAction, // Override with our changes
+                    // Deep merge nested actions - prefer new if exists, otherwise keep existing
+                    clockwise: transformedAction.clockwise || existingAction.clockwise,
+                    counterclockwise: transformedAction.counterclockwise || existingAction.counterclockwise,
+                    buttonPress: transformedAction.buttonPress || existingAction.buttonPress,
+                  };
+                } else {
+                  mergedLayerConfig[componentId] = transformedAction;
+                }
+              } else {
+                // For non-encoders (buttons), convert buttonPress to report
+                if (transformedAction.buttonPress) {
+                  transformedAction.report = transformedAction.buttonPress;
+                  delete transformedAction.buttonPress;
+                }
+                // Update this component in the merged config
+                mergedLayerConfig[componentId] = transformedAction;
+              }
+            });
+            
+            // Verify we haven't lost any actions
+            const originalCount = Object.keys(existingLayerConfig).length;
+            const mergedCount = Object.keys(mergedLayerConfig).length;
+            if (mergedCount < originalCount) {
+              console.error(`[Macropad] WARNING: Lost ${originalCount - mergedCount} actions when merging layer ${layerName}!`);
+              console.error(`[Macropad] Original actions:`, Object.keys(existingLayerConfig));
+              console.error(`[Macropad] Merged actions:`, Object.keys(mergedLayerConfig));
+            } else {
+              console.log(`[Macropad] Layer ${layerName}: Preserved ${originalCount} actions, updated ${Object.keys(layerConfig).length} from UI state`);
+            }
+            
+            layer['layer-config'] = mergedLayerConfig;
+          });
+        }
+
+        // CRITICAL: Preserve layers from original config that we haven't edited
+        // Only update layers we've actually changed, keep all others intact
+        console.log(`[Macropad] Preserving ${firmwareFormat.actions.layers.length} total layers, updating ${updatedLayerNames.size} layers`);
+        
+        // Update active status for ALL layers based on UI's activeLayer selection
+        // This ensures the saved config matches what the user sees in the UI
+        firmwareFormat.actions.layers.forEach((layer: any) => {
+          const layerName = layer['layer-name'];
+          layer.active = (layerName === activeLayer);
+        });
+        
+        // Ensure at least one layer is marked as active (safety check)
+        const hasActiveLayer = firmwareFormat.actions.layers.some((layer: any) => layer.active);
+        if (!hasActiveLayer && firmwareFormat.actions.layers.length > 0) {
+          // Find the layer matching activeLayer, or use first layer
+          const matchingLayer = firmwareFormat.actions.layers.find((layer: any) => layer['layer-name'] === activeLayer);
+          if (matchingLayer) {
+            matchingLayer.active = true;
+            console.log(`[Macropad] Set active layer to: ${activeLayer} (found in firmware layers)`);
+          } else {
+            firmwareFormat.actions.layers[0].active = true;
+            console.log(`[Macropad] Active layer ${activeLayer} not found in firmware, using first layer: ${firmwareFormat.actions.layers[0]['layer-name']}`);
+          }
+        }
+
+        // Log detailed information about what we're saving
+        console.log('[Macropad] ========== SAVE CONFIGURATION ==========');
+        console.log(`[Macropad] Total layers to save: ${firmwareFormat.actions.layers.length}`);
+        firmwareFormat.actions.layers.forEach((layer: any, idx: number) => {
+          const layerName = layer['layer-name'];
+          const actionCount = Object.keys(layer['layer-config'] || {}).length;
+          console.log(`[Macropad] Layer ${idx + 1}: "${layerName}" (active: ${layer.active}), ${actionCount} actions`);
+        });
+        console.log(`[Macropad] Active layer in UI: ${activeLayer}`);
+        
+        // Validate the format matches what firmware expects
+        console.log(
+          '[Macropad] Complete firmware format being saved:',
+          JSON.stringify(firmwareFormat, null, 2)
         );
-        if (result.success) {
-          // Update original actions to match current
-          setOriginalActions(JSON.parse(JSON.stringify(actions)));
-          setPendingChanges(new Set());
+        console.log('[Macropad] ========================================');
+        
+        // Verify all actions use 'report' not 'buttonPress' (except encoders which correctly have buttonPress)
+        let hasButtonPress = false;
+        firmwareFormat.actions?.layers?.forEach((layer: any) => {
+          if (layer['layer-config']) {
+            Object.keys(layer['layer-config']).forEach(componentId => {
+              const action = layer['layer-config'][componentId];
+              // Encoders correctly have buttonPress at the top level - this is expected
+              if (action.type === 'encoder') {
+                // Encoder buttonPress is correct - check nested actions use 'report'
+                if (action.clockwise && action.clockwise.buttonPress) {
+                  console.error(`[Macropad] ERROR: Encoder ${componentId}.clockwise has buttonPress, should be 'report'`);
+                  hasButtonPress = true;
+                }
+                if (action.counterclockwise && action.counterclockwise.buttonPress) {
+                  console.error(`[Macropad] ERROR: Encoder ${componentId}.counterclockwise has buttonPress, should be 'report'`);
+                  hasButtonPress = true;
+                }
+                if (action.buttonPress && action.buttonPress.buttonPress) {
+                  console.error(`[Macropad] ERROR: Encoder ${componentId}.buttonPress has nested buttonPress, should be 'report'`);
+                  hasButtonPress = true;
+                }
+              } else if (action.buttonPress) {
+                // Non-encoder actions should use 'report', not 'buttonPress'
+                console.error(`[Macropad] ERROR: Found buttonPress in ${componentId}, should be 'report'`);
+                hasButtonPress = true;
+              }
+            });
+          }
+        });
+        
+        if (hasButtonPress) {
+          console.error('[Macropad] Configuration contains buttonPress where report is expected - this may break the firmware!');
+        }
+
+        // CRITICAL: Only save actions, never save components
+        // Components JSON is read-only and should never be modified by this UI
+        // Pass serialPort if available, otherwise use deviceId
+        const deviceIdentifier = selectedDevice?.serialPort || selectedDevice?.id || '';
+        console.log('[Macropad] 📤 Sending actions configuration update (JSON protocol)');
+        console.log('[Macropad]    Device:', deviceIdentifier);
+        console.log('[Macropad]    Config Type: actions');
+        console.log('[Macropad]    Config Size:', JSON.stringify(firmwareFormat).length, 'bytes');
+        console.log('[Macropad]    Config Preview:', JSON.stringify(firmwareFormat, null, 2).substring(0, 500) + '...');
+        
+        // Validate that actions object exists
+        if (!firmwareFormat.actions) {
+          const errorMsg = 'Invalid configuration: actions object is missing';
+          console.error('[Macropad] ❌', errorMsg);
+          setError(errorMsg);
+          setSaving(false);
+          return;
+        }
+        
+        // Use individual actions:set commands for each changed component (more reliable than actions:load)
+        // This avoids large JSON parsing issues and matches the working serial monitor approach
+        let result: { success: boolean; error?: string } = { success: true };
+        
+        if ('serial' in navigator && webSerialService.isConnected()) {
+          console.log('[Macropad] Using Web Serial API to save config with individual actions:set commands');
+          try {
+            // Find the layer index for the active layer
+            const layerIndex = firmwareFormat.actions.layers.findIndex(
+              (layer: any) => layer['layer-name'] === activeLayer
+            );
+            
+            if (layerIndex === -1) {
+              throw new Error(`Active layer "${activeLayer}" not found in firmware config`);
+            }
+            
+            // Send individual actions:set commands for each changed component
+            const changedComponents = Array.from(pendingChanges);
+            console.log(`[Macropad] Saving ${changedComponents.length} changed components using actions:set`);
+            
+            // Get the layer from firmwareFormat (which has the merged UI changes)
+            const layer = firmwareFormat.actions.layers[layerIndex];
+            if (!layer || !layer['layer-config']) {
+              throw new Error(`Layer ${layerIndex} (${activeLayer}) not found or has no layer-config`);
+            }
+            
+            for (let i = 0; i < changedComponents.length; i++) {
+              const componentId = changedComponents[i];
+              
+              // Verify connection is still alive before each command
+              if (!webSerialService.isConnected()) {
+                console.warn(`[Macropad] Connection lost, attempting to reconnect...`);
+                try {
+                  await webSerialService.connect();
+                  console.log(`[Macropad] ✅ Reconnected successfully`);
+                } catch (reconnectError) {
+                  const errorMsg = reconnectError instanceof Error ? reconnectError.message : 'Unknown error';
+                  console.error(`[Macropad] ❌ Failed to reconnect:`, errorMsg);
+                  result.success = false;
+                  result.error = `Connection lost and reconnection failed: ${errorMsg}`;
+                  break;
+                }
+              }
+              
+              // Get action from the merged firmwareFormat (includes UI changes)
+              const action = layer['layer-config'][componentId];
+              
+              if (!action) {
+                console.warn(`[Macropad] Component ${componentId} not found in layer config, skipping`);
+                continue;
+              }
+              
+              // Normalize report arrays: convert hex strings to integers
+              const normalizedAction = { ...action };
+              if (normalizedAction.report && Array.isArray(normalizedAction.report)) {
+                normalizedAction.report = normalizedAction.report.map((item: any) => {
+                  if (typeof item === 'string' && item.startsWith('0x')) {
+                    return parseInt(item, 16);
+                  }
+                  return item;
+                });
+              }
+              
+              // Normalize encoder nested actions
+              if (normalizedAction.type === 'encoder') {
+                ['clockwise', 'counterclockwise', 'buttonPress'].forEach(key => {
+                  if (normalizedAction[key]?.report) {
+                    normalizedAction[key].report = normalizedAction[key].report.map((item: any) => {
+                      if (typeof item === 'string' && item.startsWith('0x')) {
+                        return parseInt(item, 16);
+                      }
+                      return item;
+                    });
+                  }
+                });
+              }
+              
+              const key = `actions.layers.${layerIndex}.layer-config.${componentId}`;
+              console.log(`[Macropad] Setting ${componentId} in layer ${layerIndex} (${i + 1}/${changedComponents.length}):`, normalizedAction);
+              
+              try {
+                await webSerialService.setActionValue(key, normalizedAction);
+                console.log(`[Macropad] ✅ Successfully set ${componentId}`);
+                
+                // Small delay between commands to avoid overwhelming the device
+                // This helps prevent connection issues and gives the firmware time to process
+                if (i < changedComponents.length - 1) {
+                  await new Promise(resolve => setTimeout(resolve, 100));
+                }
+              } catch (error) {
+                const errorMsg = error instanceof Error ? error.message : 'Unknown error';
+                console.error(`[Macropad] ❌ Failed to set ${componentId}:`, errorMsg);
+                
+                // If it's a connection error, try to reconnect and retry once
+                if (errorMsg.includes('Not connected') || errorMsg.includes('connection') || errorMsg.includes('timeout')) {
+                  console.log(`[Macropad] Connection issue detected, attempting to reconnect and retry...`);
+                  try {
+                    await webSerialService.disconnect();
+                    await new Promise(resolve => setTimeout(resolve, 500));
+                    await webSerialService.connect();
+                    await new Promise(resolve => setTimeout(resolve, 200));
+                    
+                    // Retry the command once
+                    await webSerialService.setActionValue(key, normalizedAction);
+                    console.log(`[Macropad] ✅ Successfully set ${componentId} after reconnection`);
+                    continue; // Success, continue to next component
+                  } catch (retryError) {
+                    const retryErrorMsg = retryError instanceof Error ? retryError.message : 'Unknown error';
+                    console.error(`[Macropad] ❌ Retry failed:`, retryErrorMsg);
+                    result.success = false;
+                    result.error = `Failed to set ${componentId} even after reconnection: ${retryErrorMsg}`;
+                    break;
+                  }
+                } else {
+                  result.success = false;
+                  result.error = `Failed to set ${componentId}: ${errorMsg}`;
+                  break; // Stop on first error
+                }
+              }
+            }
+          } catch (error) {
+            const errorMsg = error instanceof Error ? error.message : 'Unknown error';
+            result = { success: false, error: errorMsg };
+          }
         } else {
-          setError(result.error || 'Failed to save configuration');
+          // Fallback to IPC handler - use individual actions:set commands (more reliable than actions:load)
+          console.log('[Macropad] Using IPC handler to save config with individual actions:set commands');
+          try {
+            // Find the layer index for the active layer
+            const layerIndex = firmwareFormat.actions.layers.findIndex(
+              (layer: any) => layer['layer-name'] === activeLayer
+            );
+            
+            if (layerIndex === -1) {
+              throw new Error(`Active layer "${activeLayer}" not found in firmware config`);
+            }
+            
+            // Send individual actions:set commands for each changed component
+            const changedComponents = Array.from(pendingChanges);
+            console.log(`[Macropad] Saving ${changedComponents.length} changed components using actions:set via IPC`);
+            
+            // Get the layer from firmwareFormat (which has the merged UI changes)
+            const layer = firmwareFormat.actions.layers[layerIndex];
+            if (!layer || !layer['layer-config']) {
+              throw new Error(`Layer ${layerIndex} (${activeLayer}) not found or has no layer-config`);
+            }
+            
+            for (let i = 0; i < changedComponents.length; i++) {
+              const componentId = changedComponents[i];
+              
+              // Get action from the merged firmwareFormat (includes UI changes)
+              const action = layer['layer-config'][componentId];
+              
+              if (!action) {
+                console.warn(`[Macropad] Component ${componentId} not found in layer config, skipping`);
+                continue;
+              }
+              
+              // Normalize report arrays: convert hex strings to integers
+              const normalizedAction = { ...action };
+              if (normalizedAction.report && Array.isArray(normalizedAction.report)) {
+                normalizedAction.report = normalizedAction.report.map((item: any) => {
+                  if (typeof item === 'string' && item.startsWith('0x')) {
+                    return parseInt(item, 16);
+                  }
+                  return item;
+                });
+              }
+              
+              // Normalize encoder nested actions
+              if (normalizedAction.type === 'encoder') {
+                ['clockwise', 'counterclockwise', 'buttonPress'].forEach(key => {
+                  if (normalizedAction[key]?.report) {
+                    normalizedAction[key].report = normalizedAction[key].report.map((item: any) => {
+                      if (typeof item === 'string' && item.startsWith('0x')) {
+                        return parseInt(item, 16);
+                      }
+                      return item;
+                    });
+                  }
+                });
+              }
+              
+              const key = `actions.layers.${layerIndex}.layer-config.${componentId}`;
+              console.log(`[Macropad] Setting ${componentId} in layer ${layerIndex} via IPC (${i + 1}/${changedComponents.length}):`, normalizedAction);
+              
+              try {
+                const setResult = await window.electronAPI.macropad.sendSerialCommand(
+                  deviceIdentifier,
+                  'actions:set',
+                  { key, value: normalizedAction }
+                );
+                
+                if (!setResult?.success) {
+                  throw new Error(setResult?.error || `Failed to set ${componentId}`);
+                }
+                console.log(`[Macropad] ✅ Successfully set ${componentId} via IPC`);
+                
+                // Small delay between commands to avoid overwhelming the device
+                // This helps prevent connection issues and gives the firmware time to process
+                if (i < changedComponents.length - 1) {
+                  await new Promise(resolve => setTimeout(resolve, 100));
+                }
+              } catch (error) {
+                const errorMsg = error instanceof Error ? error.message : 'Unknown error';
+                console.error(`[Macropad] ❌ Failed to set ${componentId} via IPC:`, errorMsg);
+                
+                // If it's a connection error, try to reconnect and retry once
+                if (errorMsg.includes('Not connected') || errorMsg.includes('connection') || errorMsg.includes('timeout')) {
+                  console.log(`[Macropad] Connection issue detected, attempting to reconnect and retry...`);
+                  try {
+                    // Force reconnect by disconnecting and reconnecting
+                    await window.electronAPI.macropad.forceReconnect(deviceIdentifier);
+                    await new Promise(resolve => setTimeout(resolve, 500));
+                    
+                    // Retry the command once
+                    const retryResult = await window.electronAPI.macropad.sendSerialCommand(
+                      deviceIdentifier,
+                      'actions:set',
+                      { key, value: normalizedAction }
+                    );
+                    
+                    if (!retryResult?.success) {
+                      throw new Error(retryResult?.error || `Failed to set ${componentId} after reconnection`);
+                    }
+                    console.log(`[Macropad] ✅ Successfully set ${componentId} via IPC after reconnection`);
+                    continue; // Success, continue to next component
+                  } catch (retryError) {
+                    const retryErrorMsg = retryError instanceof Error ? retryError.message : 'Unknown error';
+                    console.error(`[Macropad] ❌ Retry failed:`, retryErrorMsg);
+                    result.success = false;
+                    result.error = `Failed to set ${componentId} even after reconnection: ${retryErrorMsg}`;
+                    break;
+                  }
+                } else {
+                  result.success = false;
+                  result.error = `Failed to set ${componentId}: ${errorMsg}`;
+                  break; // Stop on first error
+                }
+              }
+            }
+          } catch (error) {
+            const errorMsg = error instanceof Error ? error.message : 'Unknown error';
+            result = { success: false, error: errorMsg };
+          }
+        }
+        
+        console.log('[Macropad] 📥 Save operation completed:');
+        console.log('[Macropad]    Success:', result.success);
+        if (result.error) {
+          console.error('[Macropad]    Error:', result.error);
+        }
+
+        // Verify connection is still alive after save operations
+        if (result.success) {
+          try {
+            if ('serial' in navigator && webSerialService.isConnected()) {
+              // Quick ping to verify connection is still alive
+              await webSerialService.sendCommand({ command: 'ping' });
+              console.log('[Macropad] ✅ Connection verified after save');
+            } else {
+              // For IPC, verify connection with a ping
+              const pingResult = await window.electronAPI.macropad.sendSerialCommand(
+                deviceIdentifier,
+                'ping'
+              );
+              if (pingResult?.success) {
+                console.log('[Macropad] ✅ Connection verified after save via IPC');
+              } else {
+                console.warn('[Macropad] ⚠️  Connection check failed after save, but save succeeded');
+              }
+            }
+          } catch (verifyError) {
+            console.warn('[Macropad] ⚠️  Could not verify connection after save:', verifyError);
+            // Don't fail the save operation if verification fails - save already succeeded
+          }
+        }
+
+        if (result.success) {
+          // Check for warning (e.g., reload failed)
+          const hasWarning = (result as any).warning;
+          
+          // Reload configuration to ensure UI is in sync with device
+          try {
+            await loadData();
+            // Update original actions to match current
+            setOriginalActions(JSON.parse(JSON.stringify(actions)));
+            setPendingChanges(new Set());
+            
+            // Show success modal
+            setSaveModal({
+              show: true,
+              success: true,
+              message: 'Configuration saved successfully!',
+              details: hasWarning 
+                ? `The key bindings have been saved to the device. ${(result as any).warning}`
+                : 'The key bindings have been updated on the device. The configuration has been reloaded to reflect the changes.',
+            });
+          } catch (reloadError) {
+            console.error('[Macropad] Error reloading after save:', reloadError);
+            // Show warning modal - saved but reload failed
+            setSaveModal({
+              show: true,
+              success: true,
+              message: 'Configuration saved, but reload failed',
+              details: `The configuration was saved to the device, but we couldn't reload it to verify. Error: ${reloadError instanceof Error ? reloadError.message : 'Unknown error'}. You may need to manually reload the configuration or restart the device.`,
+            });
+          }
+        } else {
+          const errorMsg = result.error || 'Failed to save configuration';
+          setError(errorMsg);
+          
+          // Show error modal
+          setSaveModal({
+            show: true,
+            success: false,
+            message: 'Failed to save configuration',
+            details: errorMsg,
+          });
         }
       } else {
         // Development mode - just clear pending changes
@@ -733,7 +1789,17 @@ function Macropad() {
         setPendingChanges(new Set());
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unknown error');
+      console.error('[Macropad] Error saving config:', err);
+      const errorMsg = err instanceof Error ? err.message : 'Unknown error';
+      setError(errorMsg);
+      
+      // Show error modal
+      setSaveModal({
+        show: true,
+        success: false,
+        message: 'Error saving configuration',
+        details: errorMsg,
+      });
     } finally {
       setSaving(false);
     }
@@ -865,7 +1931,7 @@ function Macropad() {
                             gridRow: `${pos.row} / span ${pos.rowSpan}`,
                             gridColumn: `${pos.col} / span ${pos.colSpan}`,
                           }}
-                          onClick={() => setSelectedComponent(component.id)}
+                          onClick={() => handleComponentSelect(component.id)}
                         >
                           {component.type === 'display' ? (
                             <div className="w-full h-full flex items-center justify-center bg-black rounded text-green-400 font-mono text-[10px] p-1">
@@ -934,15 +2000,32 @@ function Macropad() {
                             // HID reports are 8 bytes, key code is typically at index 2
                             if (Array.isArray(report) && report.length >= 3) {
                               const keyCode = report[2];
-                              // Try to convert hex to decimal and look up
-                              const keyCodeNum = parseInt(keyCode, 16);
+                              // Try to convert hex string to decimal
+                              let keyCodeNum: number;
+                              if (typeof keyCode === 'string') {
+                                // Handle "0x04" format
+                                keyCodeNum = parseInt(keyCode, 16);
+                              } else {
+                                keyCodeNum = keyCode;
+                              }
+                              
+                              // Letters A-Z (0x04-0x1D)
                               if (keyCodeNum >= 4 && keyCodeNum <= 29) {
-                                // Letters A-Z (0x04-0x1D)
                                 const letter = String.fromCharCode(65 + (keyCodeNum - 4));
                                 return <span className="font-mono">{letter}</span>;
                               }
+                              // Numbers 1-9 (0x1E-0x26)
+                              if (keyCodeNum >= 30 && keyCodeNum <= 38) {
+                                const number = String(keyCodeNum - 29);
+                                return <span className="font-mono">{number}</span>;
+                              }
+                              // Number 0 (0x27)
+                              if (keyCodeNum === 39) {
+                                return <span className="font-mono">0</span>;
+                              }
                             }
-                            return <span className="font-mono text-xs">HID Key</span>;
+                            // Fallback: show the raw report
+                            return <span className="font-mono text-xs">HID: {JSON.stringify(report).substring(0, 30)}...</span>;
                           }
 
                           if (action.type === 'macro' && action.macro) {
@@ -988,8 +2071,16 @@ function Macropad() {
               )}
             </div>
 
-            {/* Save Config Button - Far Right of Screen */}
-            <div className="fixed right-6 bottom-6 z-50">
+            {/* Save Config and Reset Buttons - Far Right of Screen */}
+            <div className="fixed right-6 bottom-6 z-50 flex gap-2">
+              <button
+                onClick={resetConfig}
+                disabled={saving || !selectedDevice?.connected || !window.electronAPI?.macropad}
+                className="flex items-center gap-2 px-4 py-2 rounded-md bg-destructive text-destructive-foreground hover:bg-destructive/90 disabled:opacity-50 disabled:cursor-not-allowed text-sm font-medium shadow-lg"
+                title="Reset actions configuration to default"
+              >
+                Reset Config
+              </button>
               <button
                 onClick={saveConfig}
                 disabled={saving || pendingChanges.size === 0}
@@ -1018,7 +2109,7 @@ function Macropad() {
                     </p>
                   </div>
                   <button
-                    onClick={() => setSelectedComponent(null)}
+                    onClick={() => handleComponentSelect(null)}
                     className="px-3 py-1.5 text-sm rounded-md bg-muted hover:bg-muted/80"
                   >
                     Close
@@ -1076,11 +2167,10 @@ function Macropad() {
                                 <button
                                   key={key.key}
                                   onClick={() => {
-                                    setSelectedKey(key.key);
                                     applyKeyboardKey(key.key);
                                   }}
                                   className={`px-2 py-2 text-xs font-medium rounded border transition-all ${
-                                    selectedKey === key.key
+                                    selectedKeys.has(key.key)
                                       ? 'border-primary bg-primary text-primary-foreground shadow-md scale-105'
                                       : 'border-border hover:border-primary/50 bg-background'
                                   }`}
@@ -1094,7 +2184,7 @@ function Macropad() {
                         </div>
                       </div>
                       <p className="text-xs text-muted-foreground mt-4 text-center">
-                        Selected: {selectedKey || 'None'} - Click a key to assign it
+                        Selected: {selectedKeys.size > 0 ? Array.from(selectedKeys).join(', ') : 'None'} - Click a key to assign it (click again to remove)
                       </p>
                     </div>
                   )}
@@ -1113,11 +2203,10 @@ function Macropad() {
                               {/* Row 1: Num, /, *, - */}
                               <button
                                 onClick={() => {
-                                  setSelectedKey('numlock');
                                   applyKeyboardKey('numlock');
                                 }}
                                 className={`px-3 py-3 text-sm font-medium rounded border transition-all ${
-                                  selectedKey === 'numlock'
+                                  selectedKeys.has('numlock')
                                     ? 'border-primary bg-primary text-primary-foreground shadow-md scale-105'
                                     : 'border-border hover:border-primary/50 bg-background'
                                 }`}
@@ -1127,11 +2216,10 @@ function Macropad() {
                               </button>
                               <button
                                 onClick={() => {
-                                  setSelectedKey('/');
                                   applyKeyboardKey('/');
                                 }}
                                 className={`px-3 py-3 text-sm font-medium rounded border transition-all ${
-                                  selectedKey === '/'
+                                  selectedKeys.has('/')
                                     ? 'border-primary bg-primary text-primary-foreground shadow-md scale-105'
                                     : 'border-border hover:border-primary/50 bg-background'
                                 }`}
@@ -1141,11 +2229,10 @@ function Macropad() {
                               </button>
                               <button
                                 onClick={() => {
-                                  setSelectedKey('*');
                                   applyKeyboardKey('*');
                                 }}
                                 className={`px-3 py-3 text-sm font-medium rounded border transition-all ${
-                                  selectedKey === '*'
+                                  selectedKeys.has('*')
                                     ? 'border-primary bg-primary text-primary-foreground shadow-md scale-105'
                                     : 'border-border hover:border-primary/50 bg-background'
                                 }`}
@@ -1155,11 +2242,10 @@ function Macropad() {
                               </button>
                               <button
                                 onClick={() => {
-                                  setSelectedKey('-');
                                   applyKeyboardKey('-');
                                 }}
                                 className={`px-3 py-3 text-sm font-medium rounded border transition-all ${
-                                  selectedKey === '-'
+                                  selectedKeys.has('-')
                                     ? 'border-primary bg-primary text-primary-foreground shadow-md scale-105'
                                     : 'border-border hover:border-primary/50 bg-background'
                                 }`}
@@ -1171,11 +2257,10 @@ function Macropad() {
                               {/* Row 2: 7, 8, 9, + (spanning 2 rows) */}
                               <button
                                 onClick={() => {
-                                  setSelectedKey('7');
                                   applyKeyboardKey('7');
                                 }}
                                 className={`px-3 py-3 text-sm font-medium rounded border transition-all ${
-                                  selectedKey === '7'
+                                  selectedKeys.has('7')
                                     ? 'border-primary bg-primary text-primary-foreground shadow-md scale-105'
                                     : 'border-border hover:border-primary/50 bg-background'
                                 }`}
@@ -1190,11 +2275,10 @@ function Macropad() {
                               </button>
                               <button
                                 onClick={() => {
-                                  setSelectedKey('8');
                                   applyKeyboardKey('8');
                                 }}
                                 className={`px-3 py-3 text-sm font-medium rounded border transition-all ${
-                                  selectedKey === '8'
+                                  selectedKeys.has('8')
                                     ? 'border-primary bg-primary text-primary-foreground shadow-md scale-105'
                                     : 'border-border hover:border-primary/50 bg-background'
                                 }`}
@@ -1209,11 +2293,10 @@ function Macropad() {
                               </button>
                               <button
                                 onClick={() => {
-                                  setSelectedKey('9');
                                   applyKeyboardKey('9');
                                 }}
                                 className={`px-3 py-3 text-sm font-medium rounded border transition-all ${
-                                  selectedKey === '9'
+                                  selectedKeys.has('9')
                                     ? 'border-primary bg-primary text-primary-foreground shadow-md scale-105'
                                     : 'border-border hover:border-primary/50 bg-background'
                                 }`}
@@ -1228,11 +2311,10 @@ function Macropad() {
                               </button>
                               <button
                                 onClick={() => {
-                                  setSelectedKey('+');
                                   applyKeyboardKey('+');
                                 }}
                                 className={`px-3 py-3 text-sm font-medium rounded border transition-all ${
-                                  selectedKey === '+'
+                                  selectedKeys.has('+')
                                     ? 'border-primary bg-primary text-primary-foreground shadow-md scale-105'
                                     : 'border-border hover:border-primary/50 bg-background'
                                 }`}
@@ -1249,11 +2331,10 @@ function Macropad() {
                               {/* Row 3: 4, 5, 6 */}
                               <button
                                 onClick={() => {
-                                  setSelectedKey('4');
                                   applyKeyboardKey('4');
                                 }}
                                 className={`px-3 py-3 text-sm font-medium rounded border transition-all ${
-                                  selectedKey === '4'
+                                  selectedKeys.has('4')
                                     ? 'border-primary bg-primary text-primary-foreground shadow-md scale-105'
                                     : 'border-border hover:border-primary/50 bg-background'
                                 }`}
@@ -1268,11 +2349,10 @@ function Macropad() {
                               </button>
                               <button
                                 onClick={() => {
-                                  setSelectedKey('5');
                                   applyKeyboardKey('5');
                                 }}
                                 className={`px-3 py-3 text-sm font-medium rounded border transition-all ${
-                                  selectedKey === '5'
+                                  selectedKeys.has('5')
                                     ? 'border-primary bg-primary text-primary-foreground shadow-md scale-105'
                                     : 'border-border hover:border-primary/50 bg-background'
                                 }`}
@@ -1287,11 +2367,10 @@ function Macropad() {
                               </button>
                               <button
                                 onClick={() => {
-                                  setSelectedKey('6');
                                   applyKeyboardKey('6');
                                 }}
                                 className={`px-3 py-3 text-sm font-medium rounded border transition-all ${
-                                  selectedKey === '6'
+                                  selectedKeys.has('6')
                                     ? 'border-primary bg-primary text-primary-foreground shadow-md scale-105'
                                     : 'border-border hover:border-primary/50 bg-background'
                                 }`}
@@ -1308,11 +2387,10 @@ function Macropad() {
                               {/* Row 4: 1, 2, 3, Enter (spanning 2 rows) */}
                               <button
                                 onClick={() => {
-                                  setSelectedKey('1');
                                   applyKeyboardKey('1');
                                 }}
                                 className={`px-3 py-3 text-sm font-medium rounded border transition-all ${
-                                  selectedKey === '1'
+                                  selectedKeys.has('1')
                                     ? 'border-primary bg-primary text-primary-foreground shadow-md scale-105'
                                     : 'border-border hover:border-primary/50 bg-background'
                                 }`}
@@ -1327,11 +2405,10 @@ function Macropad() {
                               </button>
                               <button
                                 onClick={() => {
-                                  setSelectedKey('2');
                                   applyKeyboardKey('2');
                                 }}
                                 className={`px-3 py-3 text-sm font-medium rounded border transition-all ${
-                                  selectedKey === '2'
+                                  selectedKeys.has('2')
                                     ? 'border-primary bg-primary text-primary-foreground shadow-md scale-105'
                                     : 'border-border hover:border-primary/50 bg-background'
                                 }`}
@@ -1346,11 +2423,10 @@ function Macropad() {
                               </button>
                               <button
                                 onClick={() => {
-                                  setSelectedKey('3');
                                   applyKeyboardKey('3');
                                 }}
                                 className={`px-3 py-3 text-sm font-medium rounded border transition-all ${
-                                  selectedKey === '3'
+                                  selectedKeys.has('3')
                                     ? 'border-primary bg-primary text-primary-foreground shadow-md scale-105'
                                     : 'border-border hover:border-primary/50 bg-background'
                                 }`}
@@ -1365,11 +2441,10 @@ function Macropad() {
                               </button>
                               <button
                                 onClick={() => {
-                                  setSelectedKey('enter');
                                   applyKeyboardKey('enter');
                                 }}
                                 className={`px-3 py-3 text-sm font-medium rounded border transition-all ${
-                                  selectedKey === 'enter'
+                                  selectedKeys.has('enter')
                                     ? 'border-primary bg-primary text-primary-foreground shadow-md scale-105'
                                     : 'border-border hover:border-primary/50 bg-background'
                                 }`}
@@ -1386,11 +2461,10 @@ function Macropad() {
                               {/* Row 5: 0 (spanning 2 cols), . */}
                               <button
                                 onClick={() => {
-                                  setSelectedKey('0');
                                   applyKeyboardKey('0');
                                 }}
                                 className={`px-3 py-3 text-sm font-medium rounded border transition-all ${
-                                  selectedKey === '0'
+                                  selectedKeys.has('0')
                                     ? 'border-primary bg-primary text-primary-foreground shadow-md scale-105'
                                     : 'border-border hover:border-primary/50 bg-background'
                                 }`}
@@ -1405,11 +2479,10 @@ function Macropad() {
                               </button>
                               <button
                                 onClick={() => {
-                                  setSelectedKey('.');
                                   applyKeyboardKey('.');
                                 }}
                                 className={`px-3 py-3 text-sm font-medium rounded border transition-all ${
-                                  selectedKey === '.'
+                                  selectedKeys.has('.')
                                     ? 'border-primary bg-primary text-primary-foreground shadow-md scale-105'
                                     : 'border-border hover:border-primary/50 bg-background'
                                 }`}
@@ -1448,12 +2521,11 @@ function Macropad() {
                                       key={key.key || `${rowIndex}-${keyIndex}`}
                                       onClick={() => {
                                         if (key.key) {
-                                          setSelectedKey(key.key);
                                           applyKeyboardKey(key.key);
                                         }
                                       }}
                                       className={`px-2 py-2 text-xs font-medium rounded border transition-all ${
-                                        selectedKey === key.key
+                                        key.key && selectedKeys.has(key.key)
                                           ? 'border-primary bg-primary text-primary-foreground shadow-md scale-105'
                                           : 'border-border hover:border-primary/50 bg-background'
                                       }`}
@@ -1554,6 +2626,79 @@ function Macropad() {
           </div>
         )}
       </div>
+
+      {/* Save Status Modal */}
+      {saveModal.show && (
+        <div
+          className="fixed inset-0 bg-black/50 flex items-center justify-center z-50"
+          onClick={() => setSaveModal({ show: false, success: false, message: '' })}
+        >
+          <div
+            className="bg-card border border-border rounded-lg p-6 max-w-md w-full mx-4 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-4">
+              {saveModal.success ? (
+                <div className="flex-shrink-0 w-10 h-10 rounded-full bg-green-500/20 flex items-center justify-center">
+                  <svg
+                    className="w-6 h-6 text-green-500"
+                    fill="none"
+                    stroke="currentColor"
+                    viewBox="0 0 24 24"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth={2}
+                      d="M5 13l4 4L19 7"
+                    />
+                  </svg>
+                </div>
+              ) : (
+                <div className="flex-shrink-0 w-10 h-10 rounded-full bg-red-500/20 flex items-center justify-center">
+                  <svg
+                    className="w-6 h-6 text-red-500"
+                    fill="none"
+                    stroke="currentColor"
+                    viewBox="0 0 24 24"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth={2}
+                      d="M6 18L18 6M6 6l12 12"
+                    />
+                  </svg>
+                </div>
+              )}
+              <div className="flex-1 min-w-0">
+                <h3
+                  className={`text-lg font-semibold mb-2 ${
+                    saveModal.success ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'
+                  }`}
+                >
+                  {saveModal.message}
+                </h3>
+                {saveModal.details && (
+                  <p className="text-sm text-muted-foreground mb-4 whitespace-pre-wrap">
+                    {saveModal.details}
+                  </p>
+                )}
+                <button
+                  onClick={() => setSaveModal({ show: false, success: false, message: '' })}
+                  className={`w-full px-4 py-2 rounded-md font-medium transition-colors ${
+                    saveModal.success
+                      ? 'bg-green-500 text-white hover:bg-green-600'
+                      : 'bg-red-500 text-white hover:bg-red-600'
+                  }`}
+                >
+                  OK
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </MacropadProvider>
   );
 }

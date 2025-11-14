@@ -11,6 +11,7 @@ function Icon({ name }: { name: string }) {
     settings: '⚙️',
     donate: '❤️',
     logs: '📋',
+    test: '🧪',
   };
 
   return <span className="mr-2">{iconMap[name] || '•'}</span>;
@@ -47,17 +48,30 @@ function Sidebar() {
           
           {/* Logs tab - only show for serial devices */}
           {selectedDevice?.capabilities?.serial && (
-            <button
-              onClick={() => setActiveView('logs')}
-              className={`w-full rounded-md px-3 py-2 text-left text-sm transition-colors flex items-center ${
-                activeView === 'logs'
-                  ? 'bg-primary text-primary-foreground'
-                  : 'hover:bg-accent'
-              }`}
-            >
-              <Icon name="logs" />
-              Logs
-            </button>
+            <>
+              <button
+                onClick={() => setActiveView('logs')}
+                className={`w-full rounded-md px-3 py-2 text-left text-sm transition-colors flex items-center ${
+                  activeView === 'logs'
+                    ? 'bg-primary text-primary-foreground'
+                    : 'hover:bg-accent'
+                }`}
+              >
+                <Icon name="logs" />
+                Logs
+              </button>
+              <button
+                onClick={() => setActiveView('serial-test')}
+                className={`w-full rounded-md px-3 py-2 text-left text-sm transition-colors flex items-center ${
+                  activeView === 'serial-test'
+                    ? 'bg-primary text-primary-foreground'
+                    : 'hover:bg-accent'
+                }`}
+              >
+                <Icon name="test" />
+                Serial Test
+              </button>
+            </>
           )}
           
           {sortedNavigation.length === 0 && !selectedDevice?.capabilities?.serial && (

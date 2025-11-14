@@ -143,19 +143,35 @@ function Logs() {
     const deviceId = selectedDevice.serialPort || selectedDevice.id;
     const commandToSend = command.trim();
 
+    console.log('[Logs] 📤 Sending serial command (JSON protocol):');
+    console.log('[Logs]    Device:', deviceId);
+    console.log('[Logs]    Command:', commandToSend);
+
     setSending(true);
     setLogs((prev) => [...prev, `> ${commandToSend}`]);
 
     try {
       const result = await window.electronAPI.macropad.sendSerialCommand(deviceId, commandToSend);
+      
+      console.log('[Logs] 📥 Received serial command response:');
+      console.log('[Logs]    Success:', result.success);
+      console.log('[Logs]    Response:', result.response);
+      if (result.error) {
+        console.error('[Logs]    Error:', result.error);
+      }
+      
       if (result.success) {
         if (result.response) {
-          setLogs((prev) => [...prev, result.response]);
+          const responseStr = typeof result.response === 'object' 
+            ? JSON.stringify(result.response, null, 2)
+            : String(result.response);
+          setLogs((prev) => [...prev, responseStr]);
         }
       } else {
         setLogs((prev) => [...prev, `Error: ${result.error || 'Failed to send command'}`]);
       }
     } catch (error) {
+      console.error('[Logs] ❌ Exception sending command:', error);
       setLogs((prev) => [...prev, `Error: ${error instanceof Error ? error.message : 'Unknown error'}`]);
     } finally {
       setSending(false);
