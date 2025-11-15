@@ -1,6 +1,6 @@
 {
   "name": "spacebar-launchpad",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "type": "module",
   "description": "Unified control center for Spacebar Labs hardware ecosystem",
   "main": "dist-electron/index.js",
