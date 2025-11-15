@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useAppStore } from '../../store/appStore';
+import { registerPageLoad, unregisterPageLoad } from '../MainContent';
 
 type ConfigTab = 'info' | 'components' | 'actions' | 'leds' | 'reports';
 
 function RawConfig() {
-  const { selectedDevice } = useAppStore();
+  const { selectedDevice, isConfigLoaded, markConfigLoaded, markConfigUnloaded, activeView } = useAppStore();
   const [activeTab, setActiveTab] = useState<ConfigTab>('info');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -15,22 +16,23 @@ function RawConfig() {
     leds: '',
     reports: '',
   });
+  const [originalFirmwareConfig, setOriginalFirmwareConfig] = useState<Record<ConfigTab, any>>({
+    info: null,
+    components: null,
+    actions: null,
+    leds: null,
+    reports: null,
+  });
   const [editedContent, setEditedContent] = useState<string>('');
   const [saving, setSaving] = useState(false);
   const [showHelp, setShowHelp] = useState<ConfigTab | null>(null);
 
-  // Removed auto-loading - user must click "Load" button to retrieve data
-
-  const loadConfig = async (tab: ConfigTab) => {
-    setLoading(true);
-    setError(null);
-
+  // Load a single config tab (internal function, doesn't manage loading state)
+  const loadConfigInternal = async (tab: ConfigTab) => {
     try {
       // Check if device is connected
       if (!selectedDevice?.connected || !selectedDevice?.serialPort) {
-        setError('Device not connected. Please assign a serial port in the header.');
-        setLoading(false);
-        return;
+        return; // Silently fail if not connected - don't show error
       }
 
       if (window.electronAPI?.macropad) {
@@ -46,43 +48,188 @@ function RawConfig() {
               } catch (parseError) {
                 // If parsing fails, use the string as-is but show a warning
                 console.warn(`[RawConfig] Received string data instead of object for ${tab}:`, result.data.substring(0, 100));
-                setError(`Received invalid JSON string from device. Raw data: ${result.data.substring(0, 200)}`);
                 return;
               }
             }
+            
+            // Store original firmware config
+            setOriginalFirmwareConfig((prev) => ({
+              ...prev,
+              [tab]: JSON.parse(JSON.stringify(dataToFormat)),
+            }));
+            
             const formattedJson = JSON.stringify(dataToFormat, null, 2);
             setConfigData((prev) => ({
               ...prev,
               [tab]: formattedJson,
             }));
-            setEditedContent(formattedJson);
-          } else {
-            setError(result.error || `Failed to load ${tab} configuration`);
+            
+            // If this is the active tab, update edited content
+            if (activeTab === tab) {
+              setEditedContent(formattedJson);
+            }
           }
         } catch (err) {
-          const errorMessage = err instanceof Error ? err.message : 'Unknown error';
           console.error(`[RawConfig] Error loading ${tab} config:`, err);
-          setError(`${errorMessage}. Check the Electron console for details.`);
         }
-      } else {
-        // Development mode - show placeholder
-        const placeholder = {
-          note: 'This is a placeholder. Serial communication will be implemented soon.',
-          tab,
-          timestamp: new Date().toISOString(),
-        };
-        setConfigData((prev) => ({
-          ...prev,
-          [tab]: JSON.stringify(placeholder, null, 2),
-        }));
-        setEditedContent(JSON.stringify(placeholder, null, 2));
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unknown error');
+      console.error(`[RawConfig] Unexpected error loading ${tab} config:`, err);
+    }
+  };
+
+  // Load a single config tab (public function for individual tab loading)
+  const loadConfig = async (tab: ConfigTab) => {
+    setLoading(true);
+    setError(null);
+    try {
+      await loadConfigInternal(tab);
     } finally {
       setLoading(false);
     }
   };
+
+  // Load all configs sequentially (for MainContent registration)
+  const loadAllConfigs = async () => {
+    setError(null);
+    setLoading(true);
+
+    try {
+      // Check if device is connected
+      if (!selectedDevice?.connected || !selectedDevice?.serialPort) {
+        // Device not connected - keep existing data, don't show error
+        setLoading(false);
+        return;
+      }
+
+      if (!window.electronAPI?.macropad) {
+        setLoading(false);
+        return;
+      }
+
+      const configTabs: ConfigTab[] = ['info', 'components', 'actions', 'leds', 'reports'];
+      const CONFIG_TIMEOUT = 10000; // 10 seconds per config
+      let successCount = 0;
+      let errorCount = 0;
+
+      // Load configs sequentially (one after another)
+      for (const tab of configTabs) {
+        try {
+          console.log(`[RawConfig] Loading ${tab} config...`);
+          
+          // Create a timeout promise
+          const timeoutPromise = new Promise<never>((_, reject) => {
+            setTimeout(() => {
+              reject(new Error(`Timeout loading ${tab} config after ${CONFIG_TIMEOUT}ms`));
+            }, CONFIG_TIMEOUT);
+          });
+
+          // Race between the config load and timeout
+          const result = await Promise.race([
+            window.electronAPI.macropad.getConfig(selectedDevice.id, tab),
+            timeoutPromise,
+          ]);
+
+          if (result.success && result.data) {
+            // Ensure result.data is an object before stringifying
+            let dataToFormat = result.data;
+            if (typeof result.data === 'string') {
+              // If it's already a string, try to parse it first
+              try {
+                dataToFormat = JSON.parse(result.data);
+              } catch (parseError) {
+                // If parsing fails, skip this config
+                console.warn(`[RawConfig] Received invalid JSON string for ${tab}:`, result.data.substring(0, 100));
+                errorCount++;
+                continue;
+              }
+            }
+            
+            // Store original firmware config
+            setOriginalFirmwareConfig((prev) => ({
+              ...prev,
+              [tab]: JSON.parse(JSON.stringify(dataToFormat)),
+            }));
+            
+            const formattedJson = JSON.stringify(dataToFormat, null, 2);
+            setConfigData((prev) => ({
+              ...prev,
+              [tab]: formattedJson,
+            }));
+            
+            // Update edited content if this is the active tab
+            if (activeTab === tab) {
+              setEditedContent(formattedJson);
+            }
+            
+            successCount++;
+            console.log(`[RawConfig] ✅ Successfully loaded ${tab} config`);
+          } else {
+            console.warn(`[RawConfig] Failed to load ${tab} config:`, result.error || 'Unknown error');
+            errorCount++;
+          }
+        } catch (err) {
+          const errorMessage = err instanceof Error ? err.message : 'Unknown error';
+          console.error(`[RawConfig] Error loading ${tab} config:`, errorMessage);
+          errorCount++;
+          // Continue to next config even if one fails
+        }
+      }
+
+      // Mark config as loaded if at least one config was loaded successfully
+      if (successCount > 0) {
+        if (selectedDevice) {
+          markConfigLoaded(selectedDevice.id, 'raw-config');
+        }
+        console.log(`[RawConfig] ✅ Loaded ${successCount}/${configTabs.length} configs successfully`);
+        if (errorCount > 0) {
+          console.warn(`[RawConfig] ⚠️  ${errorCount} config(s) failed to load`);
+        }
+      } else {
+        // All configs failed
+        if (selectedDevice) {
+          markConfigUnloaded(selectedDevice.id, 'raw-config');
+        }
+        console.error(`[RawConfig] ❌ All configs failed to load`);
+        setError(`Failed to load any configs. Check device connection.`);
+      }
+    } catch (err) {
+      console.error('[RawConfig] Unexpected error loading all configs:', err);
+      if (selectedDevice) {
+        markConfigUnloaded(selectedDevice.id, 'raw-config');
+      }
+      setError(err instanceof Error ? err.message : 'Unknown error loading configs');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Register load function with MainContent
+  useEffect(() => {
+    if (activeView === 'raw-config') {
+      const loadAllConfigsWrapper = async () => {
+        await loadAllConfigs();
+      };
+      
+      registerPageLoad('raw-config', 'raw-config', loadAllConfigsWrapper, loading);
+      
+      return () => {
+        unregisterPageLoad('raw-config');
+      };
+    }
+  }, [activeView, loading]);
+
+  // Auto-load if config was previously loaded (unless there's an error)
+  useEffect(() => {
+    const hasLoaded = selectedDevice && isConfigLoaded(selectedDevice.id, 'raw-config');
+    // Only reload if we haven't successfully loaded from device yet
+    // Check if we have real data by checking if any originalFirmwareConfig is set
+    const hasRealData = Object.values(originalFirmwareConfig).some(config => config !== null);
+    if (hasLoaded && !hasRealData && !loading && !error) {
+      loadAllConfigs();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedDevice?.id, isConfigLoaded, loading, error]);
 
   const saveConfig = async () => {
     if (!window.electronAPI?.macropad) {
@@ -153,8 +300,12 @@ function RawConfig() {
     try {
       const result = await window.electronAPI.macropad.restoreConfig(selectedDevice.id, activeTab);
       if (result.success) {
-        // Reload the config after restore
-        await loadConfig(activeTab);
+        // Reload the config after restore using the internal function
+        await loadConfigInternal(activeTab);
+        // Update edited content if this is the active tab
+        if (configData[activeTab]) {
+          setEditedContent(configData[activeTab]);
+        }
       } else {
         setError(result.error || 'Failed to restore configuration');
       }
@@ -454,27 +605,14 @@ function RawConfig() {
     }
   };
 
-  // Show load button if data hasn't been loaded for the current tab
-  if (!configData[activeTab] && !loading && !error) {
-    return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-4">
-        <div className="text-muted-foreground text-center">
-          <p className="mb-2">Click "Load Configuration" to retrieve {activeTab} data from the device.</p>
-          <p className="text-sm">This prevents unnecessary serial communication.</p>
-        </div>
-        <button
-          onClick={() => loadConfig(activeTab)}
-          disabled={!selectedDevice?.connected || !selectedDevice?.serialPort}
-          className="px-6 py-3 rounded-md bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed"
-        >
-          Load Configuration
-        </button>
-        {(!selectedDevice?.connected || !selectedDevice?.serialPort) && (
-          <p className="text-sm text-muted-foreground">Device must be connected to load configuration.</p>
-        )}
-      </div>
-    );
-  }
+  // Update edited content when tab changes
+  useEffect(() => {
+    if (configData[activeTab]) {
+      setEditedContent(configData[activeTab]);
+    } else {
+      setEditedContent('');
+    }
+  }, [activeTab, configData]);
 
   return (
     <div className="flex flex-1 flex-col overflow-auto">
@@ -551,13 +689,6 @@ function RawConfig() {
             </div>
           </div>
           <div className="flex gap-2">
-            <button
-              onClick={() => loadConfig(activeTab)}
-              disabled={!selectedDevice?.connected || !selectedDevice?.serialPort || loading}
-              className="px-3 py-1.5 text-sm rounded-md bg-secondary text-secondary-foreground hover:bg-secondary/80 disabled:opacity-50"
-            >
-              {loading ? 'Loading...' : 'Load'}
-            </button>
             <button
               onClick={restoreConfig}
               disabled={!window.electronAPI?.macropad || saving || !configData[activeTab]}

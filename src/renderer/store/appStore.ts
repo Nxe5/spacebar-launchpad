@@ -163,6 +163,13 @@ interface AppState {
   // Config helpers (for Settings page)
   getConfig: (key: string) => unknown;
   setConfig: (key: string, value: unknown) => void;
+
+  // Config loading state (track which configs are loaded per device)
+  configLoadedState: Map<string, Set<string>>; // deviceId -> Set of loaded config types
+  markConfigLoaded: (deviceId: string, configType: string) => void;
+  markConfigUnloaded: (deviceId: string, configType: string) => void;
+  isConfigLoaded: (deviceId: string, configType: string) => boolean;
+  clearConfigState: (deviceId: string) => void;
 }
 
 export const useAppStore = create<AppState>((set, get) => ({
@@ -172,23 +179,35 @@ export const useAppStore = create<AppState>((set, get) => ({
   navigation: [],
   activeView: 'overview',
   initialized: false,
+  configLoadedState: new Map<string, Set<string>>(),
 
   // Actions
   setSelectedDevice: async (device) => {
     // Store the original device with manifest before any updates
     const deviceWithManifest = device;
     
-    set({ selectedDevice: device });
+    // If device doesn't have manifest, try to find it from connectedDevices
+    let deviceWithManifestFromStore = device;
+    if (device && !device.manifest) {
+      const allDevices = get().connectedDevices;
+      const deviceFromStore = allDevices.find(d => d.id === device.id);
+      if (deviceFromStore?.manifest) {
+        deviceWithManifestFromStore = { ...device, manifest: deviceFromStore.manifest };
+        console.log('[AppStore] Found manifest for device from store:', device.id);
+      }
+    }
+    
+    set({ selectedDevice: deviceWithManifestFromStore });
     
     // Try to automatically connect if device has a serial port or is a serial-capable device
-    let updatedDevice = device;
-    if (device && (device.serialPort || device.capabilities?.serial)) {
+    let updatedDevice = deviceWithManifestFromStore;
+    if (deviceWithManifestFromStore && (deviceWithManifestFromStore.serialPort || deviceWithManifestFromStore.capabilities?.serial)) {
       // Device already has a serial port assigned, mark as connected
-      if (device.serialPort) {
+      if (deviceWithManifestFromStore.serialPort) {
         updatedDevice = { 
-          ...device, 
+          ...deviceWithManifestFromStore, 
           connected: true,
-          manifest: device.manifest // Preserve manifest
+          manifest: deviceWithManifestFromStore.manifest // Preserve manifest
         };
         set({ selectedDevice: updatedDevice });
       } else {
@@ -199,7 +218,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             if (result.success && Array.isArray(result.devices)) {
               // Look for a serial device that matches this device ID (case-insensitive)
               const matchingSerialDevice = result.devices.find((d: any) => {
-                const deviceIdLower = device.id.toLowerCase();
+                const deviceIdLower = deviceWithManifestFromStore.id.toLowerCase();
                 const dIdLower = (d.id || '').toLowerCase();
                 const dModelLower = (d.model || '').toLowerCase();
                 return (dIdLower === deviceIdLower || dModelLower === deviceIdLower) && d.serialPort;
@@ -207,11 +226,11 @@ export const useAppStore = create<AppState>((set, get) => ({
               
               if (matchingSerialDevice) {
                 updatedDevice = { 
-                  ...device, 
+                  ...deviceWithManifestFromStore, 
                   serialPort: matchingSerialDevice.serialPort,
                   connected: true,
-                  capabilities: { ...device.capabilities, serial: true },
-                  manifest: device.manifest // Preserve manifest
+                  capabilities: { ...deviceWithManifestFromStore.capabilities, serial: true },
+                  manifest: deviceWithManifestFromStore.manifest // Preserve manifest
                 };
                 set({ selectedDevice: updatedDevice });
               }
@@ -224,7 +243,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     
     // Update navigation when device changes - use the device with manifest
-    const deviceForNav = updatedDevice || deviceWithManifest;
+    const deviceForNav = updatedDevice || deviceWithManifestFromStore || deviceWithManifest;
     if (deviceForNav?.manifest) {
       const manifest = deviceForNav.manifest as { ui?: { navigation?: NavigationItem[] } };
       const navItems = manifest.ui?.navigation || [];
@@ -263,6 +282,35 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (window.electronAPI) {
       await window.electronAPI.setConfig(key, value);
     }
+  },
+
+  // Config loading state management
+  markConfigLoaded: (deviceId: string, configType: string) => {
+    const state = get().configLoadedState;
+    if (!state.has(deviceId)) {
+      state.set(deviceId, new Set());
+    }
+    state.get(deviceId)!.add(configType);
+    set({ configLoadedState: new Map(state) });
+  },
+
+  markConfigUnloaded: (deviceId: string, configType: string) => {
+    const state = get().configLoadedState;
+    if (state.has(deviceId)) {
+      state.get(deviceId)!.delete(configType);
+      set({ configLoadedState: new Map(state) });
+    }
+  },
+
+  isConfigLoaded: (deviceId: string, configType: string) => {
+    const state = get().configLoadedState;
+    return state.get(deviceId)?.has(configType) ?? false;
+  },
+
+  clearConfigState: (deviceId: string) => {
+    const state = get().configLoadedState;
+    state.delete(deviceId);
+    set({ configLoadedState: new Map(state) });
   },
 
   initialize: async () => {
@@ -368,35 +416,14 @@ export const useAppStore = create<AppState>((set, get) => ({
   refreshDevices: async () => {
     console.log('[AppStore] 🔄 Refreshing devices...');
     try {
-      // Step 1: Incremental refresh - verify existing devices first
-      const existingDevices = get().connectedDevices;
-      const verifiedDevices: Device[] = [];
-
-      // Check existing serial devices with PING
-      for (const device of existingDevices) {
-        if (device.serialPort) {
-          try {
-            const isAlive = await window.electronAPI.macropad.pingDevice(device.serialPort);
-            if (isAlive) {
-              verifiedDevices.push({ ...device, status: 'connected', lastSeen: Date.now() });
-            } else {
-              console.warn(`[AppStore] Device ${device.id} failed PING, marking as disconnected`);
-              verifiedDevices.push({ ...device, status: 'disconnected' });
-            }
-          } catch (error) {
-            console.warn(`[AppStore] Error pinging device ${device.id}:`, error);
-            verifiedDevices.push({ ...device, status: 'error' });
-          }
-        } else {
-          // Keep WiFi devices as-is (can't ping them directly)
-          verifiedDevices.push(device);
-        }
-      }
-
-      // Step 2: Discover new devices (only new ports)
+      const currentSelected = get().selectedDevice;
+      
+      // Step 1: Full discovery - scan ALL ports and use IDENTIFY to find compatible devices
+      // This ensures we find devices even on non-default ports
       let discoveredDevices: Device[] = [];
       if (window.electronAPI?.macropad?.discover) {
         try {
+          console.log('[AppStore] 🔍 Performing full device scan (all ports with IDENTIFY)...');
           const result = await window.electronAPI.macropad.discover();
           if (result.success && Array.isArray(result.devices)) {
             // Convert discovered devices to our Device format
@@ -412,19 +439,74 @@ export const useAppStore = create<AppState>((set, get) => ({
               lastSeen: d.lastSeen || Date.now(),
             }));
 
-            // Filter out devices we already know about
-            const existingPorts = verifiedDevices
-              .filter(d => d.serialPort)
-              .map(d => d.serialPort);
-            discoveredDevices = allDiscovered.filter(d =>
-              !d.serialPort || !existingPorts.includes(d.serialPort)
-            );
-
-            console.log('[AppStore] ✅ Discovered', allDiscovered.length, 'total devices,', discoveredDevices.length, 'new devices');
+            discoveredDevices = allDiscovered;
+            console.log('[AppStore] ✅ Discovered', discoveredDevices.length, 'compatible devices via IDENTIFY');
+            
+            // Auto-connect to the first compatible device found
+            if (discoveredDevices.length > 0 && !currentSelected) {
+              // Find the first device with a serial port that responded to IDENTIFY
+              const firstCompatible = discoveredDevices.find(d => 
+                d.serialPort && 
+                (d.status === 'connected' || d.connected) &&
+                d.capabilities?.serial
+              );
+              
+              if (firstCompatible) {
+                console.log('[AppStore] 🎯 Auto-connecting to first compatible device:', firstCompatible.name, firstCompatible.serialPort);
+                // The port is already auto-assigned by the discover handler
+                // Just select the device
+                get().setSelectedDevice(firstCompatible);
+              }
+            }
           }
         } catch (error) {
-          console.error('[AppStore] ❌ Error discovering new devices:', error);
+          console.error('[AppStore] ❌ Error discovering devices:', error);
         }
+      }
+      
+      // Step 2: Verify existing devices that weren't in the new discovery
+      const existingDevices = get().connectedDevices;
+      const verifiedDevices: Device[] = [];
+      const discoveredPorts = new Set(discoveredDevices.filter(d => d.serialPort).map(d => d.serialPort!));
+
+      // Check existing serial devices with quick PING (if they weren't rediscovered)
+      // Only ping devices that were previously connected and aren't in the new discovery
+      const pingPromises = existingDevices
+        .filter(device => device.serialPort && !discoveredPorts.has(device.serialPort))
+        .map(async (device) => {
+          try {
+            const isAlive = await window.electronAPI.macropad.pingDevice(device.serialPort!);
+            if (isAlive) {
+              return { ...device, status: 'connected' as const, lastSeen: Date.now() };
+            } else {
+              console.warn(`[AppStore] Device ${device.id} failed PING, marking as disconnected`);
+              return { ...device, status: 'disconnected' as const };
+            }
+          } catch (error) {
+            console.warn(`[AppStore] Error pinging device ${device.id}:`, error);
+            return { ...device, status: 'error' as const };
+          }
+        });
+
+      // Wait for all pings in parallel
+      const pingResults = await Promise.allSettled(pingPromises);
+      for (const result of pingResults) {
+        if (result.status === 'fulfilled') {
+          verifiedDevices.push(result.value);
+        }
+      }
+
+      // Keep devices that were already discovered (no need to verify again)
+      // Keep WiFi devices as-is (can't ping them directly)
+      for (const device of existingDevices) {
+        if (device.serialPort && discoveredPorts.has(device.serialPort)) {
+          // Already in discoveredDevices, skip
+          continue;
+        } else if (!device.serialPort) {
+          // WiFi device, keep as-is
+          verifiedDevices.push(device);
+        }
+        // Devices with serialPort that weren't discovered and weren't pinged are skipped
       }
       
       // Reload manifests (similar to initialize but without the initialized check)
@@ -485,19 +567,34 @@ export const useAppStore = create<AppState>((set, get) => ({
       const allDevices = mergeDevices([...verifiedDevices, ...discoveredDevices], manifestDevices, currentSelected);
 
       set({ connectedDevices: allDevices });
-      console.log('[AppStore] ✅ Devices refreshed:', allDevices.length, '(verified:', verifiedDevices.length, ', new:', discoveredDevices.length, ', manifests:', manifestDevices.length, ')');
+      console.log('[AppStore] ✅ Devices refreshed:', allDevices.length, '(verified:', verifiedDevices.length, ', discovered:', discoveredDevices.length, ', manifests:', manifestDevices.length, ')');
       
-      // Auto-select first connected compatible device if none is selected
+      // Auto-select and connect to first compatible device if none is selected
+      // This happens after merge so we have the complete device list with manifests
       if (!currentSelected && allDevices.length > 0) {
-        // Prefer connected devices (verified as alive), then newly discovered devices
-        const firstConnected = allDevices.find(d =>
-          (d.status === 'connected' && d.serialPort) || // Verified connected serial device
-          (!d.serialPort && d.capabilities?.wifi) // WiFi device (can't verify connectivity)
+        // Prefer devices that responded to IDENTIFY and have serial ports
+        const firstCompatible = allDevices.find(d =>
+          d.serialPort && 
+          (d.status === 'connected' || d.connected) &&
+          d.capabilities?.serial
         );
 
-        if (firstConnected) {
-          console.log('[AppStore] 🎯 Auto-selecting connected device:', firstConnected.name, firstConnected.serialPort || '(WiFi)');
-          get().setSelectedDevice(firstConnected);
+        if (firstCompatible) {
+          console.log('[AppStore] 🎯 Auto-selecting and connecting to first compatible device:', firstCompatible.name, firstCompatible.serialPort);
+          // Ensure the device is marked as connected
+          const connectedDevice = {
+            ...firstCompatible,
+            connected: true,
+            status: 'connected' as const,
+          };
+          get().setSelectedDevice(connectedDevice);
+        } else {
+          // Fallback: try WiFi devices
+          const firstWiFi = allDevices.find(d => !d.serialPort && d.capabilities?.wifi);
+          if (firstWiFi) {
+            console.log('[AppStore] 🎯 Auto-selecting WiFi device:', firstWiFi.name);
+            get().setSelectedDevice(firstWiFi);
+          }
         }
       }
     } catch (error) {

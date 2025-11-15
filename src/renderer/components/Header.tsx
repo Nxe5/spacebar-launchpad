@@ -136,7 +136,10 @@ function Header() {
             >
               <option value="">No device selected</option>
               {connectedDevices.length > 0 ? (
-                connectedDevices.map((device) => (
+                // Filter duplicates by using a Map to track seen IDs
+                Array.from(
+                  new Map(connectedDevices.map(device => [device.id, device])).values()
+                ).map((device) => (
                   <option key={device.id} value={device.id}>
                     {device.id}
                   </option>

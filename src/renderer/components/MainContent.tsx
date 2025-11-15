@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { useAppStore } from '../store/appStore';
 import Settings from './pages/Settings';
 import Donation from './pages/Donation';
@@ -14,10 +14,76 @@ import Macropad from './pages/Macropad';
 import RawConfig from './pages/RawConfig';
 import Logs from './pages/Logs';
 import SerialTest from './pages/SerialTest';
+import ConfigLoadButton from './ConfigLoadButton';
+
+// Global registry for page load functions
+const pageLoadFunctions = new Map<string, () => Promise<void>>();
+const pageConfigTypes = new Map<string, string>();
+const pageLoadingStates = new Map<string, boolean>();
+const registrationListeners = new Set<() => void>();
+
+// Notify listeners when registration changes
+function notifyRegistrationChange() {
+  registrationListeners.forEach(listener => listener());
+}
+
+export function registerPageLoad(view: string, configType: string, loadFn: () => Promise<void>, loading: boolean) {
+  pageLoadFunctions.set(view, loadFn);
+  pageConfigTypes.set(view, configType);
+  pageLoadingStates.set(view, loading);
+  notifyRegistrationChange();
+}
+
+export function unregisterPageLoad(view: string) {
+  pageLoadFunctions.delete(view);
+  pageConfigTypes.delete(view);
+  pageLoadingStates.delete(view);
+  notifyRegistrationChange();
+}
 
 function MainContent() {
   const { selectedDevice, activeView, navigation } = useAppStore();
   const [showMacroHelp, setShowMacroHelp] = useState(false);
+  const [pageLoading, setPageLoading] = useState(false);
+  
+  // Get load function and config type for current view
+  // Use state to trigger re-renders when registration changes
+  const [loadFn, setLoadFn] = useState<(() => Promise<void>) | undefined>(() => pageLoadFunctions.get(activeView));
+  const [configType, setConfigType] = useState<string | undefined>(() => pageConfigTypes.get(activeView));
+  const [isLoading, setIsLoading] = useState<boolean>(() => pageLoadingStates.get(activeView) || false);
+  
+  // Update when activeView changes or when registration updates
+  useEffect(() => {
+    const updateLoadState = () => {
+      const newLoadFn = pageLoadFunctions.get(activeView);
+      const newConfigType = pageConfigTypes.get(activeView);
+      const newIsLoading = pageLoadingStates.get(activeView) || pageLoading;
+      
+      // Only update state if values actually changed to prevent infinite loops
+      setLoadFn(prev => {
+        const current = pageLoadFunctions.get(activeView);
+        return current !== prev ? current : prev;
+      });
+      setConfigType(prev => {
+        const current = pageConfigTypes.get(activeView);
+        return current !== prev ? current : prev;
+      });
+      setIsLoading(prev => {
+        const current = pageLoadingStates.get(activeView) || pageLoading;
+        return current !== prev ? current : prev;
+      });
+    };
+    
+    updateLoadState();
+    
+    // Listen for registration changes
+    const listener = () => updateLoadState();
+    registrationListeners.add(listener);
+    
+    return () => {
+      registrationListeners.delete(listener);
+    };
+  }, [activeView, pageLoading]);
 
   // Handle settings page (available regardless of device selection)
   if (activeView === 'settings') {
@@ -55,8 +121,8 @@ function MainContent() {
   return (
     <main className="flex flex-1 flex-col overflow-auto p-6">
       <div className="mb-6">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-3">
+        <div className="flex items-start justify-between gap-4">
+          <div className="flex items-center gap-3 flex-1">
             <div>
             <h1 className="text-2xl font-bold">
               {activeView === 'macros' 
@@ -91,6 +157,8 @@ function MainContent() {
                 : `${selectedDevice.type} • ${selectedDevice.connected ? 'Connected' : 'Simulated Mode'}`}
             </p>
             </div>
+          </div>
+          <div className="flex items-center gap-2">
             {activeView === 'macros' && (
               <div className="relative">
                 <button
@@ -247,6 +315,21 @@ function MainContent() {
                   </div>
                 )}
               </div>
+            )}
+            {loadFn && configType && (
+              <ConfigLoadButton
+                configType={configType}
+                onLoad={async () => {
+                  setPageLoading(true);
+                  try {
+                    await loadFn();
+                  } finally {
+                    setPageLoading(false);
+                  }
+                }}
+                loading={isLoading}
+                disabled={!selectedDevice?.connected || !selectedDevice?.serialPort}
+              />
             )}
           </div>
           {!selectedDevice.connected && (

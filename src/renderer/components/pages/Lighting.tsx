@@ -1,25 +1,50 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useAppStore } from '../../store/appStore';
 import type { LedsConfig } from '../../../shared/types/macropad';
+import { registerPageLoad, unregisterPageLoad } from '../MainContent';
 
 function Lighting() {
-  const { selectedDevice } = useAppStore();
-  const [ledsConfig, setLedsConfig] = useState<LedsConfig | null>(null);
-  const [originalLedsConfig, setOriginalLedsConfig] = useState<LedsConfig | null>(null);
+  const { selectedDevice, isConfigLoaded, markConfigLoaded, markConfigUnloaded, activeView } = useAppStore();
+  
+  // Initialize with default config so page is always visible (like Macropad page)
+  const getDefaultConfig = (): LedsConfig => {
+    const defaultLayerName = 'default-led-layer';
+    return {
+      leds: {
+        config: [
+          'button-1', 'button-2', 'button-3', 'button-4', 'button-5', 'button-6',
+          'button-7', 'button-8', 'button-9', 'button-10', 'button-11', 'button-12',
+          'button-13', 'button-14', 'button-15', 'button-16', 'button-17', 'button-18',
+        ].map(id => ({
+          id,
+          layers: {
+            [defaultLayerName]: {
+              normal: { r: 51, g: 51, b: 51 },
+              pressed: { r: 200, g: 200, b: 200 },
+              normalIntensity: 10,
+              pressedIntensity: 10,
+            } as any,
+          },
+        })),
+      },
+    };
+  };
+  
+  const [ledsConfig, setLedsConfig] = useState<LedsConfig | null>(getDefaultConfig());
+  const [originalLedsConfig, setOriginalLedsConfig] = useState<LedsConfig | null>(getDefaultConfig());
   const [originalFirmwareConfig, setOriginalFirmwareConfig] = useState<any>(null); // Store original firmware format
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [selectedLayer, setSelectedLayer] = useState<string>('default');
+  const [selectedLayer, setSelectedLayer] = useState<string>('default-led-layer');
   const [selectedLED, setSelectedLED] = useState<string | null>(null);
   const [normalIntensity, setNormalIntensity] = useState<number>(10);
   const [pressedIntensity, setPressedIntensity] = useState<number>(10);
   const [pendingChanges, setPendingChanges] = useState<Set<string>>(new Set());
 
-  // Removed auto-loading - user must click "Load" button to retrieve data
-
   const loadLightingConfig = async () => {
     // Always set up default config FIRST (synchronously) before any async operations
+    const defaultLayerName = 'default-led-layer';
     const defaultConfig: LedsConfig = {
       leds: {
         config: [
@@ -46,7 +71,7 @@ function Lighting() {
           ].map(id => ({
             id,
             layers: {
-              default: {
+              [defaultLayerName]: {
                 // default colors
                 normal: { r: 51, g: 51, b: 51 },
                 pressed: { r: 200, g: 200, b: 200 },
@@ -64,6 +89,7 @@ function Lighting() {
     // This ensures UI never goes blank, even if errors occur
     setLedsConfig(defaultConfig);
     setOriginalLedsConfig(JSON.parse(JSON.stringify(defaultConfig)));
+    setSelectedLayer(defaultLayerName); // Set default layer
     setError(null); // Clear any previous errors
     setLoading(true); // Set loading after data is set
 
@@ -78,8 +104,13 @@ function Lighting() {
       if (window.electronAPI?.macropad) {
         // Try to load config from device
         try {
-          const result = await window.electronAPI.macropad.getConfig(selectedDevice.id, 'leds');
-          if (result.success && result.data) {
+          const result = await window.electronAPI.macropad.getConfig(selectedDevice.id, 'leds').catch((err: any) => {
+            // Handle fetch/network errors gracefully
+            console.warn('[Lighting] Error calling getConfig:', err);
+            return { success: false, error: err instanceof Error ? err.message : 'Network error' };
+          });
+          
+          if (result && result.success && result.data) {
             // Store the original firmware config (for merging on save)
             const deviceLeds = result.data;
             setOriginalFirmwareConfig(JSON.parse(JSON.stringify(deviceLeds))); // Deep copy of raw firmware format
@@ -91,19 +122,36 @@ function Lighting() {
               },
             };
 
-            // Device format: { leds: { config: [{ id, button_id, color: {r,g,b}, pressed_color: {r,g,b}, brightness, ... }] } }
-            // Component format: { leds: { config: [{ id, layers: { default: { normal: {r,g,b}, pressed: {r,g,b}, normalIntensity, pressedIntensity } } }] } }
-            if (deviceLeds.leds?.config && Array.isArray(deviceLeds.leds.config)) {
-              const layerName = deviceLeds.leds['layer-name'] || 'default';
+            // Handle both new format (direct) and legacy format (wrapped in leds key)
+            // New format (from firmware): { layer-name, active, pin, type, brightness, animation, config: [...] }
+            // Legacy format: { leds: { layer-name, config: [...] } }
+            let ledConfigArray: any[] | null = null;
+            let layerName = 'default-led-layer';
+            
+            // Check for new format first (direct config array)
+            if (deviceLeds.config && Array.isArray(deviceLeds.config)) {
+              ledConfigArray = deviceLeds.config;
+              layerName = deviceLeds['layer-name'] || 'default-led-layer';
+            } 
+            // Check for legacy format (wrapped in leds key)
+            else if (deviceLeds.leds?.config && Array.isArray(deviceLeds.leds.config)) {
+              ledConfigArray = deviceLeds.leds.config;
+              layerName = deviceLeds.leds['layer-name'] || 'default-led-layer';
+            }
 
+            if (ledConfigArray && ledConfigArray.length > 0) {
               // Set the selected layer to the active layer from device
-              if (deviceLeds.leds['layer-name']) {
-                setSelectedLayer(deviceLeds.leds['layer-name']);
+              if (layerName && layerName !== 'default-led-layer') {
+                setSelectedLayer(layerName);
               }
 
-              transformedConfig.leds.config = deviceLeds.leds.config.map((led: any) => {
+              transformedConfig.leds.config = ledConfigArray.map((led: any) => {
                 // Use button_id if available (it's already in format "button-1"), otherwise use id
-                const ledId = led.button_id || led.id;
+                // Handle both "led-1" and "button-1" formats
+                let ledId = led.button_id || led.id;
+                if (ledId && ledId.startsWith('led-')) {
+                  ledId = ledId.replace('led-', 'button-');
+                }
 
                 return {
                   id: ledId,
@@ -121,21 +169,34 @@ function Lighting() {
                   },
                 };
               });
-            } else if (deviceLeds.leds?.config) {
-              // Fallback: if it's already in the expected format, use it directly
-              transformedConfig.leds.config = deviceLeds.leds.config;
+            } else {
+              console.warn('[Lighting] No LED config array found in device response:', deviceLeds);
+              // Keep default config already set
             }
 
             setLedsConfig(transformedConfig);
             setOriginalLedsConfig(JSON.parse(JSON.stringify(transformedConfig))); // Deep copy
+            
+            // Mark config as loaded on success
+            if (selectedDevice) {
+              markConfigLoaded(selectedDevice.id, 'leds');
+            }
           } else {
             // Fallback to default config if load fails
-            console.warn('Failed to load lighting config, using default:', result.error);
+            console.warn('Failed to load lighting config, using default:', result?.error || 'Unknown error');
             // Keep default config already set
+            // Mark as unloaded on error so user can retry
+            if (selectedDevice) {
+              markConfigUnloaded(selectedDevice.id, 'leds');
+            }
           }
         } catch (err) {
           console.error('Error loading lighting config, using default:', err);
           // Keep default config already set - don't set error state to avoid blank screen
+          // Mark as unloaded on error so user can retry
+          if (selectedDevice) {
+            markConfigUnloaded(selectedDevice.id, 'leds');
+          }
         }
       }
       // If no Electron API, default config is already set
@@ -148,6 +209,33 @@ function Lighting() {
     }
   };
 
+  // Register load function with MainContent
+  // Define loadLightingConfigWrapper inside useEffect to avoid dependency issues
+  useEffect(() => {
+    if (activeView === 'lighting') {
+      const loadLightingConfigWrapper = async () => {
+        await loadLightingConfig();
+      };
+      
+      registerPageLoad('lighting', 'leds', loadLightingConfigWrapper, loading);
+      
+      return () => {
+        unregisterPageLoad('lighting');
+      };
+    }
+  }, [activeView, loading]);
+
+  // Auto-load if config was previously loaded (unless there's an error)
+  // Note: ledsConfig is always initialized with default data, so we check if we've loaded from device
+  useEffect(() => {
+    const hasLoaded = selectedDevice && isConfigLoaded(selectedDevice.id, 'leds');
+    // Only reload if we haven't successfully loaded from device yet
+    // Check if we have real data by checking if originalFirmwareConfig is set
+    if (hasLoaded && !originalFirmwareConfig && !loading && !error) {
+      loadLightingConfig();
+    }
+  }, [selectedDevice?.id, isConfigLoaded, loading, error, originalFirmwareConfig]);
+
   const saveLightingConfig = async () => {
     if (!ledsConfig || pendingChanges.size === 0) return;
 
@@ -157,15 +245,46 @@ function Lighting() {
     try {
       if (window.electronAPI?.macropad) {
         // Start with the original firmware config to preserve all fields
-        const firmwareFormat: any = originalFirmwareConfig
-          ? JSON.parse(JSON.stringify(originalFirmwareConfig)) // Deep copy
-          : {
+        // Handle both new format (direct) and legacy format (wrapped in leds key)
+        let firmwareFormat: any;
+        
+        if (originalFirmwareConfig) {
+          firmwareFormat = JSON.parse(JSON.stringify(originalFirmwareConfig)); // Deep copy
+          
+          // If it's in new format (direct config), wrap it for leds:load command
+          if (firmwareFormat.config && Array.isArray(firmwareFormat.config) && !firmwareFormat.leds) {
+            firmwareFormat = {
+              leds: {
+                'layer-name': firmwareFormat['layer-name'] || selectedLayer || 'default-led-layer',
+                active: firmwareFormat.active !== undefined ? firmwareFormat.active : true,
+                pin: firmwareFormat.pin,
+                type: firmwareFormat.type,
+                brightness: firmwareFormat.brightness,
+                animation: firmwareFormat.animation,
+                config: firmwareFormat.config,
+              },
+            };
+          }
+          // If it's already in legacy format (wrapped), ensure it has the leds key
+          else if (!firmwareFormat.leds) {
+            firmwareFormat = {
               leds: {
                 'layer-name': selectedLayer || 'default-led-layer',
                 active: true,
                 config: [],
               },
             };
+          }
+        } else {
+          // No original config - create new structure
+          firmwareFormat = {
+            leds: {
+              'layer-name': selectedLayer || 'default-led-layer',
+              active: true,
+              config: [],
+            },
+          };
+        }
 
         // Update layer-name and active status
         if (firmwareFormat.leds) {
@@ -240,15 +359,19 @@ function Lighting() {
           });
         }
         
+        // The IPC handler wraps data in { leds: data }, so we need to pass just the leds object content
+        // firmwareFormat is already { leds: {...} }, so we extract the inner leds object
+        const dataToSend = firmwareFormat.leds || firmwareFormat;
+        
         console.log(
           '[Lighting] Saving LEDs in firmware format (merged with original):',
-          JSON.stringify(firmwareFormat, null, 2)
+          JSON.stringify(dataToSend, null, 2)
         );
 
         const result = await window.electronAPI.macropad.updateConfig(
           selectedDevice?.id || '',
           'leds',
-          firmwareFormat
+          dataToSend
         );
 
         if (result.success) {
@@ -386,87 +509,39 @@ function Lighting() {
     { id: 'button-18', type: 'button', row: 5, col: 5, rowSpan: 1, colSpan: 1 },
   ];
 
-  // Get unique layers from all LEDs
+  // Get unique layers from all LEDs - always show at least the default layer
   const availableLayers = ledsConfig
     ? Array.from(new Set(ledsConfig.leds.config.flatMap(led => Object.keys(led.layers))))
-    : [];
+    : ['default-led-layer'];
 
-  // Show load button if data hasn't been loaded yet
-  if (!ledsConfig && !loading && !error) {
-    return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-4">
-        <div className="text-muted-foreground text-center">
-          <p className="mb-2">
-            Click "Load Configuration" to retrieve lighting data from the device.
-          </p>
-          <p className="text-sm">This prevents unnecessary serial communication.</p>
-        </div>
-        <button
-          onClick={loadLightingConfig}
-          disabled={!selectedDevice?.connected || !selectedDevice?.serialPort}
-          className="px-6 py-3 rounded-md bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed"
-        >
-          Load Configuration
-        </button>
-        {(!selectedDevice?.connected || !selectedDevice?.serialPort) && (
-          <p className="text-sm text-muted-foreground">
-            Device must be connected to load configuration.
-          </p>
-        )}
-      </div>
-    );
-  }
-
-  // Don't show loading screen if we have data - show data with loading overlay instead
-  // This prevents blank screens during loading
-  if (loading && !ledsConfig) {
-    return (
-      <div className="flex flex-1 items-center justify-center">
-        <div className="text-muted-foreground">Loading lighting configuration...</div>
-      </div>
-    );
-  }
-
-  // Only show error screen if we don't have any data to display
-  // If we have ledsConfig, show it even if there was an error
-  if (error && !ledsConfig) {
-    return (
-      <div className="flex flex-1 flex-col items-center justify-center">
-        <div className="text-destructive mb-4">{error}</div>
-        <button
-          onClick={loadLightingConfig}
-          className="px-4 py-2 rounded-md bg-primary text-primary-foreground"
-        >
-          Retry
-        </button>
-      </div>
-    );
-  }
+  // Always use ledsConfig (either loaded or default)
+  const displayLedsConfig = ledsConfig || {
+    leds: {
+      config: [],
+    },
+  };
 
   return (
     <div className="flex flex-1 flex-col overflow-auto">
-      {/* Title removed per request */}
-
-      {ledsConfig && (
+      {displayLedsConfig && displayLedsConfig.leds && displayLedsConfig.leds.config.length > 0 && (
         <>
-          {/* Layer Selection */}
-          {availableLayers.filter(layer => layer !== 'default').length > 0 && (
-            <div className="mb-6 flex gap-2">
-              {availableLayers
-                .filter(layer => layer !== 'default')
-                .map(layer => (
-                  <button
-                    key={layer}
-                    onClick={() => setSelectedLayer(layer)}
-                    className={`px-4 py-2 rounded-md ${
-                      selectedLayer === layer
-                        ? 'bg-primary text-primary-foreground'
-                        : 'bg-muted hover:bg-muted/80'
-                    }`}
-                  >
-                    {layer}
-                  </button>
-                ))}
+          {/* Layer Dropdown - Above Macropad Grid (similar to Macropad page) */}
+          {availableLayers.length > 0 && (
+            <div className="flex justify-center mb-6">
+              <div className="flex items-center gap-2">
+                <label className="text-sm font-medium text-muted-foreground">Layer:</label>
+                <select
+                  value={selectedLayer}
+                  onChange={e => setSelectedLayer(e.target.value)}
+                  className="px-3 py-1.5 text-sm rounded-md border border-border bg-background hover:bg-muted focus:outline-none focus:ring-2 focus:ring-primary"
+                >
+                  {availableLayers.map(layer => (
+                    <option key={layer} value={layer}>
+                      {layer}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
           )}
 
@@ -483,10 +558,10 @@ function Lighting() {
                 {gridComponents.map(comp => {
                   const isButton = comp.type === 'button';
                   const isSelected = selectedLED === comp.id;
-                  const previewNormal = isButton
+                  const previewNormal = isButton && displayLedsConfig
                     ? getLEDColor(comp.id, selectedLayer, 'normal')
                     : 'transparent';
-                  const previewPressed = isButton
+                  const previewPressed = isButton && displayLedsConfig
                     ? getLEDColor(comp.id, selectedLayer, 'pressed')
                     : 'transparent';
 
@@ -506,7 +581,7 @@ function Lighting() {
                         if (!isButton) return;
                         setSelectedLED(comp.id);
                         // Initialize intensity UI from config
-                        const led = (ledsConfig as any)?.leds?.config?.find(
+                        const led = (displayLedsConfig as any)?.leds?.config?.find(
                           (l: any) => l.id === comp.id
                         );
                         const layerObj = led?.layers?.[selectedLayer];
@@ -557,7 +632,7 @@ function Lighting() {
           </div>
 
           {/* Color Picker for Selected LED */}
-          {selectedLED && (
+          {selectedLED && displayLedsConfig && (
             <div className="mb-6 flex justify-center">
               <div className="rounded border border-border bg-card p-3 inline-block w-[500px]">
                 <div className="flex flex-col gap-3">

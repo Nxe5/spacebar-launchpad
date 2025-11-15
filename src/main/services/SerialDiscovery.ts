@@ -30,8 +30,9 @@ export interface SerialPortInfo {
 
 export class SerialDiscovery {
   private static readonly BAUD_RATE = 115200;
-  private static readonly IDENTIFY_TIMEOUT = 2000;
+  private static readonly IDENTIFY_TIMEOUT = 1000; // Reduced from 2000ms to 1000ms for faster scanning
   private static readonly COMMAND_TIMEOUT = 5000;
+  private static readonly PING_TIMEOUT = 1000; // Reduced from 2000ms to 1000ms
 
   // ESP32-S3 USB CDC VID/PID patterns
   private static readonly ESP32_S3_VID = '303A'; // Standard Espressif VID
@@ -126,8 +127,9 @@ export class SerialDiscovery {
   }
 
   /**
-   * Scan all serial ports for compatible devices with health verification
-   * Enhanced: Verifies device responsiveness with PING after IDENTIFY
+   * Scan all serial ports for compatible devices using conventional USB identification
+   * Method: VID/PID matching + Serial Number for persistent identification
+   * Only uses IDENTIFY command for verification, not primary discovery
    */
   static async scanForDevices(): Promise<MacropadDevice[]> {
     const devices: MacropadDevice[] = [];
@@ -136,69 +138,75 @@ export class SerialDiscovery {
       const ports = await SerialPort.list();
       console.log(`[SerialDiscovery] Found ${ports.length} serial ports`);
 
-      // Scan ports in parallel for faster discovery (with individual timeouts)
-      const devicePromises = ports.map(async (portInfo) => {
-        try {
-          const connectionType = this.detectConnectionType(portInfo);
-          console.log(
-            `[SerialDiscovery] Scanning port: ${portInfo.path}, type: ${connectionType}, VID: ${portInfo.vendorId}, PID: ${portInfo.productId}`
-          );
+      // Step 1: Quick identification using VID/PID (conventional USB method)
+      // This is much faster than trying IDENTIFY on every port
+      const identifiedDevices: MacropadDevice[] = [];
+      const portsToVerify: Array<{ portInfo: any; connectionType: SerialConnectionType }> = [];
 
-          // Step 1: Try to identify device
-          let device: MacropadDevice | null = null;
-          
-          if (connectionType === 'usb-cdc') {
-            device = await this.identifyDevice(portInfo.path, connectionType, portInfo);
-            if (!device) {
-              // Fallback: Create device from port info if IDENTIFY fails
-              console.log(
-                `[SerialDiscovery] IDENTIFY failed for ${portInfo.path}, creating fallback device`
-              );
-              device = this.createFallbackDevice(portInfo.path, connectionType, portInfo);
-            }
-          } else {
-            // For bridge chips, require IDENTIFY response
-            device = await this.identifyDevice(portInfo.path, connectionType, portInfo);
+      for (const portInfo of ports) {
+        const connectionType = this.detectConnectionType(portInfo);
+        
+        // For ESP32-S3 USB CDC devices, create device immediately from port info
+        // This is the conventional method - VID/PID matching
+        if (connectionType === 'usb-cdc') {
+          const device = this.createDeviceFromPortInfo(portInfo.path, connectionType, portInfo);
+          if (device) {
+            identifiedDevices.push(device);
+            // Add to verification queue (optional, can be done in background)
+            portsToVerify.push({ portInfo, connectionType });
           }
-
-          if (!device) {
-            return null;
-          }
-
-          // Step 2: Verify device is responsive with PING
-          const isAlive = await this.pingDevice(portInfo.path);
-          if (!isAlive) {
-            console.warn(
-              `[SerialDiscovery] Device ${device.id} identified but not responding to PING - marking as unresponsive`
-            );
-            // Still return device but mark as unresponsive
-            return { ...device, status: 'unresponsive' as const };
-          }
-
-          // Step 3: Device is identified and responsive
-          console.log(
-            `[SerialDiscovery] ✅ Device ${device.id} identified and verified on ${portInfo.path}`
-          );
-          return { ...device, status: 'connected' as const, lastSeen: Date.now() };
-        } catch (error) {
-          // Continue scanning other ports
-          console.log(`[SerialDiscovery] Failed to identify port ${portInfo.path}:`, error);
-          return null;
-        }
-      });
-
-      // Wait for all port scans to complete (with timeout per port)
-      const results = await Promise.allSettled(devicePromises);
-      
-      // Filter out failed scans and null results
-      for (const result of results) {
-        if (result.status === 'fulfilled' && result.value) {
-          devices.push(result.value);
+        } else if (connectionType === 'bridge-chip') {
+          // Bridge chips need IDENTIFY to confirm they're our devices
+          portsToVerify.push({ portInfo, connectionType });
         }
       }
 
+      console.log(`[SerialDiscovery] Quick-identified ${identifiedDevices.length} devices via VID/PID`);
+      console.log(`[SerialDiscovery] ${portsToVerify.length} ports need IDENTIFY verification`);
+
+      // Step 2: Verify devices with IDENTIFY (optional, can be done in background)
+      // Only verify a few ports at a time to avoid overwhelming the system
+      const verificationPromises = portsToVerify.slice(0, 3).map(async ({ portInfo, connectionType }) => {
+        try {
+          const device = await this.identifyDevice(portInfo.path, connectionType, portInfo);
+          if (device) {
+            console.log(`[SerialDiscovery] ✅ Verified device ${device.id} on ${portInfo.path}`);
+            return device;
+          }
+        } catch (error) {
+          console.log(`[SerialDiscovery] Verification failed for ${portInfo.path}:`, error);
+        }
+        return null;
+      });
+
+      const verifiedDevices = (await Promise.allSettled(verificationPromises))
+        .filter((result): result is PromiseFulfilledResult<MacropadDevice> => 
+          result.status === 'fulfilled' && result.value !== null
+        )
+        .map(result => result.value);
+
+      // Combine quick-identified and verified devices
+      // Use a Map to deduplicate by port path
+      const deviceMap = new Map<string, MacropadDevice>();
+      
+      // Add verified devices first (they have more accurate info)
+      verifiedDevices.forEach(device => {
+        if (device.serialPort) {
+          deviceMap.set(device.serialPort, device);
+        }
+      });
+      
+      // Add quick-identified devices (only if not already verified)
+      identifiedDevices.forEach(device => {
+        if (device.serialPort && !deviceMap.has(device.serialPort)) {
+          deviceMap.set(device.serialPort, device);
+        }
+      });
+
+      devices.push(...Array.from(deviceMap.values()));
+
       console.log(
-        `[SerialDiscovery] Found ${devices.length} compatible devices (${devices.filter(d => d.status === 'connected').length} connected, ${devices.filter(d => d.status === 'unresponsive').length} unresponsive)`
+        `[SerialDiscovery] Found ${devices.length} compatible devices (${identifiedDevices.length} quick-identified, ${verifiedDevices.length} verified)`
       );
     } catch (error) {
       console.error('[SerialDiscovery] Error scanning serial ports:', error);
@@ -208,9 +216,10 @@ export class SerialDiscovery {
   }
 
   /**
-   * Create a fallback device from port info when IDENTIFY command is not available
+   * Create a device from port info using conventional USB identification (VID/PID + Serial)
+   * This is faster than IDENTIFY and is the standard method for USB device identification
    */
-  static createFallbackDevice(
+  private static createDeviceFromPortInfo(
     portPath: string,
     connectionType: SerialConnectionType,
     portInfo: any
@@ -219,6 +228,7 @@ export class SerialDiscovery {
       // Extract VID/PID
       let vid = '';
       let pid = '';
+      let serialNumber = portInfo.serialNumber || '';
 
       if (portInfo.vendorId) {
         vid =
@@ -234,52 +244,72 @@ export class SerialDiscovery {
             : portInfo.productId.toString(16).toUpperCase().padStart(4, '0');
       }
 
-      // Only create fallback for ESP32-S3 USB CDC devices
-      const isEsp32S3 =
-        connectionType === 'usb-cdc' ||
-        (vid === this.ESP32_S3_VID && pid && this.ESP32_S3_PID_PATTERN.test(pid)) ||
-        (vid === this.ADAFRUIT_VID && pid && this.ADAFRUIT_ESP32_S3_PIDS.includes(pid));
+      // Create a unique device ID using VID/PID/Serial (conventional method)
+      // Format: vid-pid-serial or vid-pid-port if no serial
+      const deviceId = serialNumber
+        ? `${vid}-${pid}-${serialNumber}`.toLowerCase().replace(/[^a-z0-9-]/g, '-')
+        : `esp32-${portPath.replace(/[\/\\]/g, '-')}`;
 
-      if (isEsp32S3) {
-        const device: MacropadDevice = {
-          id: `serial-${portPath.replace(/[\/\\]/g, '-')}`,
-          name: portInfo.manufacturer ? `${portInfo.manufacturer} Device` : 'ESP32-S3 Device',
-          serialPort: portPath,
-          version: 'unknown',
-          status: 'connected',
-          lastSeen: Date.now(),
-          capabilities: {
-            buttons: 18, // Default, will be updated from config
-            encoders: 1,
-            leds: true,
-            display: true,
-            layers: 4,
-            wifi: false,
-            ota: false,
-            serial: true,
-            usbCdc: true,
-          },
-          info: {
-            name: portInfo.manufacturer ? `${portInfo.manufacturer} Device` : 'ESP32-S3 Device',
-            version: 'unknown',
-            author: 'Unknown',
-            description: 'ESP32-S3 USB CDC Device',
-            moduleSize: '1x1',
-            gridSize: { rows: 5, columns: 5 },
-            defaults: { layer: 'layer-1', brightness: 80 },
-            settings: { debounceTime: 50, pollingRate: 1000 },
-            supportedComponentTypes: [],
-          },
-        };
-
-        console.log(`[SerialDiscovery] Created fallback device: ${device.name} on ${portPath}`);
-        return device;
+      // Try to infer device type from VID/PID
+      let deviceName = 'ESP32-S3 Device';
+      let deviceType = 'macropad';
+      
+      if (vid === this.ESP32_S3_VID) {
+        deviceName = 'Espressif ESP32-S3';
+      } else if (vid === this.ADAFRUIT_VID) {
+        deviceName = 'Adafruit ESP32-S3';
       }
-    } catch (error) {
-      console.error(`[SerialDiscovery] Error creating fallback device:`, error);
-    }
 
-    return null;
+      const device: MacropadDevice = {
+        id: deviceId,
+        name: portInfo.manufacturer ? `${portInfo.manufacturer} ${deviceName}` : deviceName,
+        serialPort: portPath,
+        version: 'unknown', // Will be updated by IDENTIFY if available
+        status: 'connected',
+        lastSeen: Date.now(),
+        capabilities: {
+          buttons: 18,
+          encoders: 1,
+          leds: true,
+          display: true,
+          layers: 4,
+          wifi: false,
+          ota: false,
+          serial: true,
+          usbCdc: true,
+        },
+        info: {
+          name: deviceName,
+          version: 'unknown',
+          author: portInfo.manufacturer || 'Unknown',
+          description: `ESP32-S3 device on ${portPath}`,
+          moduleSize: '1x1',
+          gridSize: { rows: 5, columns: 5 },
+          defaults: { layer: 'layer-1', brightness: 80 },
+          settings: { debounceTime: 50, pollingRate: 1000 },
+          supportedComponentTypes: [],
+        },
+      };
+
+      console.log(`[SerialDiscovery] Created device from port info: ${deviceId} (VID: ${vid}, PID: ${pid}, Serial: ${serialNumber || 'none'})`);
+      return device;
+    } catch (error) {
+      console.error(`[SerialDiscovery] Error creating device from port info:`, error);
+      return null;
+    }
+  }
+
+  /**
+   * Create a fallback device from port info when IDENTIFY command is not available
+   * @deprecated Use createDeviceFromPortInfo instead (more conventional)
+   */
+  static createFallbackDevice(
+    portPath: string,
+    connectionType: SerialConnectionType,
+    portInfo: any
+  ): MacropadDevice | null {
+    // Use the new conventional method
+    return this.createDeviceFromPortInfo(portPath, connectionType, portInfo);
   }
 
   /**
@@ -356,6 +386,7 @@ export class SerialDiscovery {
 
                     // Prefer 'id' field from identify response (from info.json), fallback to model
                     // The firmware's info.json contains id: "mp-01", which is what we want
+                    // This is the most accurate device ID (from firmware config)
                     const deviceId = info.id
                       ? info.id.toLowerCase()
                     : info.model
@@ -363,7 +394,7 @@ export class SerialDiscovery {
                       : `serial-${portPath.replace(/[\/\\]/g, '-')}`;
 
                     console.log(
-                      `[SerialDiscovery] Device identified: id="${info.id || 'none'}", model="${info.model || 'none'}", using deviceId="${deviceId}"`
+                      `[SerialDiscovery] Device identified via IDENTIFY: id="${info.id || 'none'}", model="${info.model || 'none'}", using deviceId="${deviceId}"`
                     );
 
                     const device: MacropadDevice = {
@@ -502,7 +533,7 @@ export class SerialDiscovery {
       timeout = setTimeout(() => {
         cleanup();
         resolve(false);
-      }, 2000);
+      }, this.PING_TIMEOUT);
 
       try {
         port = new SerialPort({

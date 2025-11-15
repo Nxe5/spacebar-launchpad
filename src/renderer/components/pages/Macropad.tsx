@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useAppStore } from '../../store/appStore';
 import { MacropadProvider } from '../../contexts/MacropadContext';
 import { webSerialService } from '../../services/WebSerialService';
+import { registerPageLoad, unregisterPageLoad } from '../MainContent';
 import type {
   ComponentsConfig,
   ActionsConfig,
@@ -182,7 +183,7 @@ const extendedKeysLayout = [
 ];
 
 function Macropad() {
-  const { selectedDevice } = useAppStore();
+  const { selectedDevice, isConfigLoaded, markConfigLoaded, markConfigUnloaded, activeView } = useAppStore();
   const [serialConnected, setSerialConnected] = useState(false);
   const [connectingSerial, setConnectingSerial] = useState(false);
 
@@ -234,9 +235,146 @@ function Macropad() {
       setError(`Failed to disconnect: ${errorMsg}`);
     }
   };
-  const [components, setComponents] = useState<ComponentsConfig | null>(null);
-  const [actions, setActions] = useState<ActionsConfig | null>(null);
-  const [originalActions, setOriginalActions] = useState<ActionsConfig | null>(null);
+  // Initialize with mock data so page is always visible
+  const getMockComponents = (): ComponentsConfig => ({
+    components: [
+      // Display (rows 1-2, cols 1-3)
+      {
+        id: 'display-1',
+        type: 'display',
+        size: { rows: 2, columns: 3 },
+        startLocation: { row: 0, column: 0 },
+      },
+      // Button to left of encoder (row 1, col 4)
+      {
+        id: 'button-1',
+        type: 'button',
+        size: { rows: 1, columns: 1 },
+        startLocation: { row: 0, column: 3 },
+      },
+      // Encoder (row 1, col 5 - top rightmost)
+      {
+        id: 'encoder-1',
+        type: 'encoder',
+        size: { rows: 1, columns: 1 },
+        startLocation: { row: 0, column: 4 },
+        withButton: true,
+      },
+      // Buttons filling remaining spaces
+      {
+        id: 'button-2',
+        type: 'button',
+        size: { rows: 1, columns: 1 },
+        startLocation: { row: 1, column: 3 },
+      },
+      {
+        id: 'button-3',
+        type: 'button',
+        size: { rows: 1, columns: 1 },
+        startLocation: { row: 1, column: 4 },
+      },
+      {
+        id: 'button-4',
+        type: 'button',
+        size: { rows: 1, columns: 1 },
+        startLocation: { row: 2, column: 0 },
+      },
+      {
+        id: 'button-5',
+        type: 'button',
+        size: { rows: 1, columns: 1 },
+        startLocation: { row: 2, column: 1 },
+      },
+      {
+        id: 'button-6',
+        type: 'button',
+        size: { rows: 1, columns: 1 },
+        startLocation: { row: 2, column: 2 },
+      },
+      {
+        id: 'button-7',
+        type: 'button',
+        size: { rows: 1, columns: 1 },
+        startLocation: { row: 2, column: 3 },
+      },
+      {
+        id: 'button-8',
+        type: 'button',
+        size: { rows: 1, columns: 1 },
+        startLocation: { row: 2, column: 4 },
+      },
+      {
+        id: 'button-9',
+        type: 'button',
+        size: { rows: 1, columns: 1 },
+        startLocation: { row: 3, column: 0 },
+      },
+      {
+        id: 'button-10',
+        type: 'button',
+        size: { rows: 1, columns: 1 },
+        startLocation: { row: 3, column: 1 },
+      },
+      {
+        id: 'button-11',
+        type: 'button',
+        size: { rows: 1, columns: 1 },
+        startLocation: { row: 3, column: 2 },
+      },
+      {
+        id: 'button-12',
+        type: 'button',
+        size: { rows: 1, columns: 1 },
+        startLocation: { row: 3, column: 3 },
+      },
+      {
+        id: 'button-13',
+        type: 'button',
+        size: { rows: 1, columns: 1 },
+        startLocation: { row: 3, column: 4 },
+      },
+      {
+        id: 'button-14',
+        type: 'button',
+        size: { rows: 1, columns: 1 },
+        startLocation: { row: 4, column: 0 },
+      },
+      {
+        id: 'button-15',
+        type: 'button',
+        size: { rows: 1, columns: 1 },
+        startLocation: { row: 4, column: 1 },
+      },
+      {
+        id: 'button-16',
+        type: 'button',
+        size: { rows: 1, columns: 1 },
+        startLocation: { row: 4, column: 2 },
+      },
+      {
+        id: 'button-17',
+        type: 'button',
+        size: { rows: 1, columns: 1 },
+        startLocation: { row: 4, column: 3 },
+      },
+      {
+        id: 'button-18',
+        type: 'button',
+        size: { rows: 1, columns: 1 },
+        startLocation: { row: 4, column: 4 },
+      },
+    ],
+  });
+
+  const getMockActions = (): ActionsConfig => ({
+    actions: {
+      'layer-config': {},
+    },
+  });
+
+  const [components, setComponents] = useState<ComponentsConfig | null>(getMockComponents());
+  const [actions, setActions] = useState<ActionsConfig | null>(getMockActions());
+  const [originalActions, setOriginalActions] = useState<ActionsConfig | null>(getMockActions());
   const [originalFirmwareConfig, setOriginalFirmwareConfig] = useState<any>(null); // Store original firmware format
   const [macros, setMacros] = useState<Macro[]>([]);
   const [loading, setLoading] = useState(false);
@@ -911,14 +1049,54 @@ function Macropad() {
       }
       console.log(`  Active Layer: ${activeLayer}`);
       console.log('========================================');
+      
+      // Mark config as loaded on success
+      if (selectedDevice && components && actions) {
+        markConfigLoaded(selectedDevice.id, 'macropad');
+      }
     } catch (err) {
       console.error('Unexpected error in loadData:', err);
       // Keep mock data already set - don't set error state to avoid blank screen
       // Only log the error, don't show it to user since we have fallback data
+      // Mark as unloaded on error so user can retry
+      if (selectedDevice) {
+        markConfigUnloaded(selectedDevice.id, 'macropad');
+      }
     } finally {
       setLoading(false);
     }
   };
+  
+  // Register load function with MainContent
+  // Define loadMacropadConfig inside useEffect to avoid dependency issues
+  useEffect(() => {
+    if (activeView === 'macropad') {
+      // Combined load function for MainContent registration
+      const loadMacropadConfig = async () => {
+        await loadData();
+        await loadMacros();
+      };
+      
+      registerPageLoad('macropad', 'macropad', loadMacropadConfig, loading);
+      
+      return () => {
+        unregisterPageLoad('macropad');
+      };
+    }
+  }, [activeView, loading]); // Removed loadMacropadConfig from deps since it's defined inside
+
+  // Auto-load if config was previously loaded (unless there's an error)
+  // Note: components is always initialized with mock data, so we check if we've loaded from device
+  useEffect(() => {
+    const hasLoaded = selectedDevice && isConfigLoaded(selectedDevice.id, 'macropad');
+    // Only reload if we haven't successfully loaded from device yet
+    // Check if we have real data by checking if originalFirmwareConfig is set
+    if (hasLoaded && !originalFirmwareConfig && !loading && !error) {
+      // Call loadData and loadMacros directly
+      loadData();
+      loadMacros();
+    }
+  }, [selectedDevice?.id, isConfigLoaded, loading, error, originalFirmwareConfig]);
 
   const loadMacros = async () => {
     if (!window.electronAPI?.macropad) return;
@@ -1651,7 +1829,7 @@ function Macropad() {
               
               try {
                 const setResult = await window.electronAPI.macropad.sendSerialCommand(
-                  deviceIdentifier,
+            deviceIdentifier,
                   'actions:set',
                   { key, value: normalizedAction }
                 );
@@ -1816,61 +1994,9 @@ function Macropad() {
 
   const selectedComponentData = components?.components.find(c => c.id === selectedComponent);
 
-  // Show load button if data hasn't been loaded yet
-  if (!components && !loading && !error) {
-    return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-4">
-        <div className="text-muted-foreground text-center">
-          <p className="mb-2">Click "Load Configuration" to retrieve data from the device.</p>
-          <p className="text-sm">This prevents unnecessary serial communication.</p>
-        </div>
-        <button
-          onClick={() => {
-            loadData();
-            loadMacros();
-          }}
-          disabled={!selectedDevice?.connected || !selectedDevice?.serialPort}
-          className="px-6 py-3 rounded-md bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed"
-        >
-          Load Configuration
-        </button>
-        {(!selectedDevice?.connected || !selectedDevice?.serialPort) && (
-          <p className="text-sm text-muted-foreground">
-            Device must be connected to load configuration.
-          </p>
-        )}
-      </div>
-    );
-  }
-
-  // Don't show loading screen if we have data - show data with loading overlay instead
-  // This prevents blank screens during loading
-  if (loading && !components) {
-    return (
-      <div className="flex flex-1 items-center justify-center">
-        <div className="text-muted-foreground">Loading macropad configuration...</div>
-      </div>
-    );
-  }
-
-  // Only show error screen if we don't have any data to display
-  // If we have components, show them even if there was an error
-  if (error && !components) {
-    return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-4">
-        <div className="text-destructive mb-4">{error}</div>
-        <button
-          onClick={() => {
-            loadData();
-            loadMacros();
-          }}
-          className="px-4 py-2 rounded-md bg-primary text-primary-foreground"
-        >
-          Retry
-        </button>
-      </div>
-    );
-  }
+  // Always use components (either loaded or mock)
+  const displayComponents = components || getMockComponents();
+  const displayActions = actions || getMockActions();
 
   return (
     <MacropadProvider
@@ -1879,10 +2005,10 @@ function Macropad() {
       saving={saving}
     >
       <div className="flex flex-1 flex-col overflow-auto">
-        {components && (
+        {displayComponents && (
           <div className="flex flex-col gap-6">
             {/* Layer Dropdown - Above Macropad Grid */}
-            {actions && actions.actions && Object.keys(actions.actions).length > 0 && (
+            {displayActions && displayActions.actions && Object.keys(displayActions.actions).length > 0 && (
               <div className="flex justify-center">
                 <div className="flex items-center gap-2">
                   <label className="text-sm font-medium text-muted-foreground">Layer:</label>
@@ -1891,7 +2017,7 @@ function Macropad() {
                     onChange={e => setActiveLayer(e.target.value)}
                     className="px-3 py-1.5 text-sm rounded-md border border-border bg-background hover:bg-muted focus:outline-none focus:ring-2 focus:ring-primary"
                   >
-                    {Object.keys(actions.actions).map(layer => (
+                    {Object.keys(displayActions.actions).map(layer => (
                       <option key={layer} value={layer}>
                         {layer}
                       </option>
@@ -1912,7 +2038,7 @@ function Macropad() {
                     gridTemplateColumns: `repeat(${GRID_COLS}, 40px)`,
                   }}
                 >
-                  {components.components
+                  {displayComponents.components
                     .filter(component => component && component.startLocation) // Filter out invalid components
                     .map(component => {
                       const pos = getGridPosition(component);

@@ -466,16 +466,16 @@ export class SerialCommunication extends EventEmitter {
     
     // Only log detailed processing for potentially relevant lines
     if (!isDebugMessage) {
-      console.log(`[SerialCommunication] 🔍 Processing response line: "${line}"`);
-      console.log(`[SerialCommunication]    Pending resolve: ${this.pendingResolve ? 'yes' : 'no'}`);
-      console.log(`[SerialCommunication]    Accumulating JSON: ${this.accumulatingJson}`);
-      console.log(`[SerialCommunication]    JSON accumulator length: ${this.jsonAccumulator.length}`);
+    console.log(`[SerialCommunication] 🔍 Processing response line: "${line}"`);
+    console.log(`[SerialCommunication]    Pending resolve: ${this.pendingResolve ? 'yes' : 'no'}`);
+    console.log(`[SerialCommunication]    Accumulating JSON: ${this.accumulatingJson}`);
+    console.log(`[SerialCommunication]    JSON accumulator length: ${this.jsonAccumulator.length}`);
     }
     
     if (!this.pendingResolve) {
       // Only log warning for non-debug messages to reduce noise
       if (!isDebugMessage) {
-        console.log(`[SerialCommunication] ⚠️  No pending resolve - ignoring line`);
+      console.log(`[SerialCommunication] ⚠️  No pending resolve - ignoring line`);
       }
       // If we're accumulating JSON but no pending resolve, reset
       if (this.accumulatingJson) {
