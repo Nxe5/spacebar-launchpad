@@ -3,6 +3,7 @@ import Header from './components/Header';
 import Sidebar from './components/Sidebar';
 import MainContent from './components/MainContent';
 import LoadingScreen from './components/LoadingScreen';
+import UpdateNotification from './components/UpdateNotification';
 import { useAppStore } from './store/appStore';
 
 function App() {
@@ -24,6 +25,7 @@ function App() {
         <Sidebar />
         <MainContent />
       </div>
+      <UpdateNotification />
     </div>
   );
 }

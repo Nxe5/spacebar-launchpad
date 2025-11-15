@@ -175,6 +175,17 @@ export function setupMacropadHandlers() {
     }
   });
 
+  // Cancel Device Discovery
+  ipcMain.handle('macropad:cancelDiscovery', async () => {
+    try {
+      SerialDiscovery.cancelDiscovery();
+      return { success: true };
+    } catch (error) {
+      console.error('Error cancelling discovery:', error);
+      return { success: false, error: error instanceof Error ? error.message : 'Unknown error' };
+    }
+  });
+
   // List all available serial ports (for manual assignment)
   ipcMain.handle('macropad:listSerialPorts', async () => {
     try {

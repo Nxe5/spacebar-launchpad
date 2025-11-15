@@ -4,6 +4,7 @@ import { useAppStore } from '../store/appStore';
 function Header() {
   const { selectedDevice, connectedDevices, refreshDevices, setSelectedDevice } = useAppStore();
   const [isRefreshing, setIsRefreshing] = React.useState(false);
+  const refreshAbortController = React.useRef<AbortController | null>(null);
   const [showPortAssignment, setShowPortAssignment] = React.useState(false);
   const [availablePorts, setAvailablePorts] = React.useState<Array<{ path: string; manufacturer?: string }>>([]);
   const [loadingPorts, setLoadingPorts] = React.useState(false);
@@ -157,18 +158,29 @@ function Header() {
           
           <button
             onClick={async () => {
-              setIsRefreshing(true);
-              try {
-                await refreshDevices();
-                // Ensure minimum spin duration for visual feedback
-                await new Promise(resolve => setTimeout(resolve, 500));
-              } finally {
+              if (isRefreshing) {
+                // Cancel discovery if already refreshing
+                if (window.electronAPI?.macropad?.cancelDiscovery) {
+                  await window.electronAPI.macropad.cancelDiscovery();
+                }
                 setIsRefreshing(false);
+                refreshAbortController.current = null;
+              } else {
+                // Start discovery
+                setIsRefreshing(true);
+                refreshAbortController.current = new AbortController();
+                try {
+                  await refreshDevices();
+                  // Ensure minimum spin duration for visual feedback
+                  await new Promise(resolve => setTimeout(resolve, 500));
+                } finally {
+                  setIsRefreshing(false);
+                  refreshAbortController.current = null;
+                }
               }
             }}
-            disabled={isRefreshing}
             className="rounded-md border border-border bg-background p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-            title="Refresh devices"
+            title={isRefreshing ? "Cancel discovery" : "Refresh devices"}
           >
             <svg
               className={`h-4 w-4 transition-transform ${isRefreshing ? 'animate-spin' : ''}`}

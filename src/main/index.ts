@@ -4,6 +4,7 @@ import { existsSync, statSync } from 'fs';
 import { ModuleManager } from './modules/ModuleManager';
 import { ConfigManager, type AppConfig } from './config/ConfigManager';
 import { setupMacropadHandlers } from './ipc/macropadHandlers';
+import { UpdateService } from './services/UpdateService';
 
 // Keep a global reference of the window object
 let mainWindow: BrowserWindow | null = null;
@@ -144,6 +145,64 @@ function setupIpcHandlers(): void {
       return { success: false, error: error instanceof Error ? error.message : 'Unknown error' };
     }
   });
+
+  // Update handlers
+  const updateService = UpdateService.getInstance();
+  
+  ipcMain.handle('update:check', async () => {
+    return await updateService.checkForUpdates();
+  });
+
+  ipcMain.handle('update:download', async () => {
+    return await updateService.downloadUpdate();
+  });
+
+  ipcMain.handle('update:install', async () => {
+    return await updateService.installUpdate();
+  });
+
+  ipcMain.handle('update:getVersion', () => {
+    return { version: updateService.getCurrentVersion() };
+  });
+
+  // Update event listeners
+  updateService.on('checking-for-update', () => {
+    if (mainWindow) {
+      mainWindow.webContents.send('update:checking');
+    }
+  });
+
+  updateService.on('update-available', (info) => {
+    if (mainWindow) {
+      mainWindow.webContents.send('update:available', info);
+    }
+  });
+
+  updateService.on('update-not-available', (info) => {
+    if (mainWindow) {
+      mainWindow.webContents.send('update:not-available', info);
+    }
+  });
+
+  updateService.on('download-progress', (info) => {
+    if (mainWindow) {
+      mainWindow.webContents.send('update:progress', info);
+    }
+  });
+
+  updateService.on('update-downloaded', (info) => {
+    if (mainWindow) {
+      mainWindow.webContents.send('update:downloaded', info);
+    }
+  });
+
+  updateService.on('error', (error) => {
+    if (mainWindow) {
+      mainWindow.webContents.send('update:error', {
+        message: error instanceof Error ? error.message : 'Unknown error',
+      });
+    }
+  });
 }
 
 // This method will be called when Electron has finished initialization
@@ -153,6 +212,13 @@ app.on('ready', async () => {
   setupMacropadHandlers();
   console.log('[Main] Creating window');
   createWindow();
+  
+  // Start automatic update checking (only in production)
+  if (process.env.NODE_ENV === 'production') {
+    const updateService = UpdateService.getInstance();
+    updateService.startAutoCheck();
+    console.log('[Main] Auto-update checking enabled');
+  }
 });
 
 // Quit when all windows are closed

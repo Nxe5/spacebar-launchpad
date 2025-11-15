@@ -9,6 +9,15 @@ dist-electron/
 build/
 *.tsbuildinfo
 
+# Code signing certificates (keep private!)
+*.p12
+*.pfx
+*.cer
+*.pem
+!docs/security/*.asc  # Allow public keys
+certificates/
+*.key
+
 # Environment variables
 .env
 .env.local

@@ -26,10 +26,25 @@ export interface ElectronAPI {
   // Utilities
   openExternal: (url: string) => Promise<{ success: boolean; error?: string }>;
 
+  // Updates
+  update: {
+    check: () => Promise<{ success: boolean; updateInfo?: any; error?: string }>;
+    download: () => Promise<{ success: boolean; error?: string }>;
+    install: () => Promise<{ success: boolean; error?: string }>;
+    getVersion: () => Promise<{ version: string }>;
+    onChecking: (callback: () => void) => void;
+    onAvailable: (callback: (info: { version: string; releaseDate: string; releaseNotes?: string }) => void) => void;
+    onNotAvailable: (callback: (info: { version: string; releaseDate: string }) => void) => void;
+    onProgress: (callback: (info: { version: string; downloadProgress: number }) => void) => void;
+    onDownloaded: (callback: (info: { version: string; releaseDate: string; releaseNotes?: string }) => void) => void;
+    onError: (callback: (error: { message: string }) => void) => void;
+  };
+
   // Macropad API
   macropad: {
     // Device Discovery
     discover: () => Promise<{ success: boolean; devices: any[]; error?: string }>;
+    cancelDiscovery: () => Promise<{ success: boolean; error?: string }>;
     testDevice: (ip: string) => Promise<{ success: boolean; device: any | null; error?: string }>;
     getStatus: (ip: string) => Promise<{ success: boolean; online: boolean; info?: any; error?: string }>;
     testConnection: (ip: string) => Promise<{ success: boolean; connected: boolean; error?: string }>;

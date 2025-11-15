@@ -61,10 +61,25 @@ const electronAPI = {
   // Utilities
   openExternal: (url) => ipcRenderer.invoke('openExternal', url),
   
+  // Updates
+  update: {
+    check: () => ipcRenderer.invoke('update:check'),
+    download: () => ipcRenderer.invoke('update:download'),
+    install: () => ipcRenderer.invoke('update:install'),
+    getVersion: () => ipcRenderer.invoke('update:getVersion'),
+    onChecking: (callback) => ipcRenderer.on('update:checking', (_event) => callback()),
+    onAvailable: (callback) => ipcRenderer.on('update:available', (_event, info) => callback(info)),
+    onNotAvailable: (callback) => ipcRenderer.on('update:not-available', (_event, info) => callback(info)),
+    onProgress: (callback) => ipcRenderer.on('update:progress', (_event, info) => callback(info)),
+    onDownloaded: (callback) => ipcRenderer.on('update:downloaded', (_event, info) => callback(info)),
+    onError: (callback) => ipcRenderer.on('update:error', (_event, error) => callback(error)),
+  },
+  
   // Macropad API
   macropad: {
     // Device Discovery
     discover: () => ipcRenderer.invoke('macropad:discover'),
+    cancelDiscovery: () => ipcRenderer.invoke('macropad:cancelDiscovery'),
     testDevice: (ip) => ipcRenderer.invoke('macropad:testDevice', ip),
     getStatus: (ip) => ipcRenderer.invoke('macropad:getStatus', ip),
     testConnection: (ip) => ipcRenderer.invoke('macropad:testConnection', ip),

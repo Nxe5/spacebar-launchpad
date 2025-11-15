@@ -126,17 +126,44 @@ export class SerialDiscovery {
     return 'unknown';
   }
 
+  // Store active abort controller for cancellation
+  private static activeAbortController: AbortController | null = null;
+
+  /**
+   * Cancel ongoing device discovery
+   */
+  static cancelDiscovery(): void {
+    if (this.activeAbortController) {
+      console.log('[SerialDiscovery] Cancelling device discovery...');
+      this.activeAbortController.abort();
+      this.activeAbortController = null;
+    }
+  }
+
   /**
    * Scan all serial ports for compatible devices using conventional USB identification
    * Method: VID/PID matching + Serial Number for persistent identification
    * Only uses IDENTIFY command for verification, not primary discovery
+   * @param signal Optional AbortSignal to cancel the operation
    */
-  static async scanForDevices(): Promise<MacropadDevice[]> {
+  static async scanForDevices(signal?: AbortSignal): Promise<MacropadDevice[]> {
     const devices: MacropadDevice[] = [];
+
+    // Create or use provided abort controller
+    const abortController = signal ? { signal } : new AbortController();
+    if (!signal) {
+      this.activeAbortController = abortController as AbortController;
+    }
 
     try {
       const ports = await SerialPort.list();
       console.log(`[SerialDiscovery] Found ${ports.length} serial ports`);
+
+      // Check if cancelled
+      if (abortController.signal.aborted) {
+        console.log('[SerialDiscovery] Discovery cancelled before port scan');
+        return devices;
+      }
 
       // Step 1: Quick identification using VID/PID (conventional USB method)
       // This is much faster than trying IDENTIFY on every port
@@ -144,6 +171,12 @@ export class SerialDiscovery {
       const portsToVerify: Array<{ portInfo: any; connectionType: SerialConnectionType }> = [];
 
       for (const portInfo of ports) {
+        // Check if cancelled during loop
+        if (abortController.signal.aborted) {
+          console.log('[SerialDiscovery] Discovery cancelled during port identification');
+          break;
+        }
+
         const connectionType = this.detectConnectionType(portInfo);
         
         // For ESP32-S3 USB CDC devices, create device immediately from port info
@@ -161,27 +194,42 @@ export class SerialDiscovery {
         }
       }
 
+      // Check if cancelled before verification
+      if (abortController.signal.aborted) {
+        console.log('[SerialDiscovery] Discovery cancelled, returning quick-identified devices');
+        return identifiedDevices;
+      }
+
       console.log(`[SerialDiscovery] Quick-identified ${identifiedDevices.length} devices via VID/PID`);
       console.log(`[SerialDiscovery] ${portsToVerify.length} ports need IDENTIFY verification`);
 
       // Step 2: Verify devices with IDENTIFY (optional, can be done in background)
       // Only verify a few ports at a time to avoid overwhelming the system
       const verificationPromises = portsToVerify.slice(0, 3).map(async ({ portInfo, connectionType }) => {
+        // Check if cancelled before each verification
+        if (abortController.signal.aborted) {
+          return null;
+        }
+
         try {
           const device = await this.identifyDevice(portInfo.path, connectionType, portInfo);
-          if (device) {
+          if (device && !abortController.signal.aborted) {
             console.log(`[SerialDiscovery] ✅ Verified device ${device.id} on ${portInfo.path}`);
             return device;
           }
         } catch (error) {
-          console.log(`[SerialDiscovery] Verification failed for ${portInfo.path}:`, error);
+          if (error instanceof Error && error.name === 'AbortError') {
+            console.log(`[SerialDiscovery] Verification cancelled for ${portInfo.path}`);
+          } else {
+            console.log(`[SerialDiscovery] Verification failed for ${portInfo.path}:`, error);
+          }
         }
         return null;
       });
 
       const verifiedDevices = (await Promise.allSettled(verificationPromises))
         .filter((result): result is PromiseFulfilledResult<MacropadDevice> => 
-          result.status === 'fulfilled' && result.value !== null
+          result.status === 'fulfilled' && result.value !== null && !abortController.signal.aborted
         )
         .map(result => result.value);
 
@@ -209,7 +257,16 @@ export class SerialDiscovery {
         `[SerialDiscovery] Found ${devices.length} compatible devices (${identifiedDevices.length} quick-identified, ${verifiedDevices.length} verified)`
       );
     } catch (error) {
-      console.error('[SerialDiscovery] Error scanning serial ports:', error);
+      if (error instanceof Error && error.name === 'AbortError') {
+        console.log('[SerialDiscovery] Discovery cancelled');
+      } else {
+        console.error('[SerialDiscovery] Error scanning serial ports:', error);
+      }
+    } finally {
+      // Clear abort controller if we created it
+      if (!signal && this.activeAbortController === abortController) {
+        this.activeAbortController = null;
+      }
     }
 
     return devices;
