@@ -2,10 +2,10 @@
  * WiFi Discovery Service for finding ESP32 macropad devices on the network
  */
 
-import { MacropadDevice, DeviceDiscoveryResult } from '../../shared/types/macropad';
+import { MacropadDevice } from '../../shared/types/macropad';
 
 export class WiFiDiscovery {
-  private static readonly DEFAULT_IP = '192.168.4.1';
+  // private static readonly DEFAULT_IP = '192.168.4.1'; // Unused
   private static readonly DEFAULT_PORT = 80;
   private static readonly DISCOVERY_TIMEOUT = 2000;
   private static readonly SCAN_RANGE = 254; // Scan 192.168.4.1 to 192.168.4.254

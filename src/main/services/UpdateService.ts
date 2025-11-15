@@ -100,9 +100,17 @@ export class UpdateService extends EventEmitter {
 
     autoUpdater.on('update-available', (info) => {
       console.log('[UpdateService] Update available:', info.version);
+      let releaseDate: string;
+      if (typeof info.releaseDate === 'string') {
+        releaseDate = info.releaseDate;
+      } else if (info.releaseDate && typeof info.releaseDate === 'object' && 'toISOString' in info.releaseDate) {
+        releaseDate = (info.releaseDate as Date).toISOString();
+      } else {
+        releaseDate = new Date().toISOString();
+      }
       this.emit('update-available', {
         version: info.version,
-        releaseDate: info.releaseDate?.toISOString() || new Date().toISOString(),
+        releaseDate,
         releaseNotes: info.releaseNotes,
       } as UpdateInfo);
     });
@@ -130,9 +138,17 @@ export class UpdateService extends EventEmitter {
 
     autoUpdater.on('update-downloaded', (info) => {
       console.log('[UpdateService] Update downloaded:', info.version);
+      let releaseDate: string;
+      if (typeof info.releaseDate === 'string') {
+        releaseDate = info.releaseDate;
+      } else if (info.releaseDate && typeof info.releaseDate === 'object' && 'toISOString' in info.releaseDate) {
+        releaseDate = (info.releaseDate as Date).toISOString();
+      } else {
+        releaseDate = new Date().toISOString();
+      }
       this.emit('update-downloaded', {
         version: info.version,
-        releaseDate: info.releaseDate?.toISOString() || new Date().toISOString(),
+        releaseDate,
         releaseNotes: info.releaseNotes,
       } as UpdateInfo);
     });

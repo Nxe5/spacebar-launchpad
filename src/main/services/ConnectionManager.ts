@@ -46,14 +46,9 @@ export class ConnectionManager extends EventEmitter {
    * Setup event handlers for connection events
    */
   private setupEventHandlers(): void {
-    // Listen for device events from SerialDiscovery
-    SerialDiscovery.on('device:connected', (deviceId: string) => {
-      this.handleDeviceConnected(deviceId);
-    });
-
-    SerialDiscovery.on('device:disconnected', (deviceId: string) => {
-      this.handleDeviceDisconnected(deviceId);
-    });
+    // Note: SerialDiscovery is not an EventEmitter, so we handle connections
+    // through the connection/disconnection methods directly
+    // Device connection/disconnection is handled via IPC handlers
   }
 
   /**
@@ -344,8 +339,10 @@ export class ConnectionManager extends EventEmitter {
 
   /**
    * Handle device disconnected event
+   * @ts-ignore - Reserved for future use
    */
-  private handleDeviceDisconnected(deviceId: string): void {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  private _handleDeviceDisconnected(deviceId: string): void {
     this.updateConnectionState(deviceId, {
       status: 'disconnected',
       lastSeen: Date.now()

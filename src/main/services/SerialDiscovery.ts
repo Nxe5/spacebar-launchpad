@@ -31,7 +31,6 @@ export interface SerialPortInfo {
 export class SerialDiscovery {
   private static readonly BAUD_RATE = 115200;
   private static readonly IDENTIFY_TIMEOUT = 1000; // Reduced from 2000ms to 1000ms for faster scanning
-  private static readonly COMMAND_TIMEOUT = 5000;
   private static readonly PING_TIMEOUT = 1000; // Reduced from 2000ms to 1000ms
 
   // ESP32-S3 USB CDC VID/PID patterns
@@ -278,7 +277,7 @@ export class SerialDiscovery {
    */
   private static createDeviceFromPortInfo(
     portPath: string,
-    connectionType: SerialConnectionType,
+    _connectionType: SerialConnectionType,
     portInfo: any
   ): MacropadDevice | null {
     try {
@@ -309,7 +308,6 @@ export class SerialDiscovery {
 
       // Try to infer device type from VID/PID
       let deviceName = 'ESP32-S3 Device';
-      let deviceType = 'macropad';
       
       if (vid === this.ESP32_S3_VID) {
         deviceName = 'Espressif ESP32-S3';
@@ -375,7 +373,7 @@ export class SerialDiscovery {
   static async identifyDevice(
     portPath: string,
     connectionType: SerialConnectionType = 'unknown',
-    portInfo?: any
+    _portInfo?: any
   ): Promise<MacropadDevice | null> {
     return new Promise(resolve => {
       let port: SerialPort | null = null;

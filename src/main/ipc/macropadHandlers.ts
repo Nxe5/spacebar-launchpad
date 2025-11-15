@@ -9,7 +9,7 @@ import { WiFiDiscovery } from '../services/WiFiDiscovery';
 import { SerialDiscovery } from '../services/SerialDiscovery';
 import { SerialCommunication } from '../services/SerialCommunication';
 import { MacropadAPI } from '../api/MacropadAPI';
-import type { MacropadDevice, Macro, SystemStatus } from '../../shared/types/macropad';
+import type { MacropadDevice, Macro } from '../../shared/types/macropad';
 
 // Store active connections
 const activeWiFiConnections = new Map<string, MacropadAPI>();
@@ -58,7 +58,7 @@ function getSerialComm(serialPort: string): SerialCommunication {
 /**
  * Get device identifier (IP for WiFi, serialPort for Serial)
  */
-function getDeviceId(device: MacropadDevice | string): string {
+function _getDeviceId(device: MacropadDevice | string): string {
   if (typeof device === 'string') {
     return device;
   }
@@ -68,7 +68,7 @@ function getDeviceId(device: MacropadDevice | string): string {
 /**
  * Check if device uses serial communication
  */
-function isSerialDevice(device: MacropadDevice | string): boolean {
+function _isSerialDevice(device: MacropadDevice | string): boolean {
   if (typeof device === 'string') {
     return false; // Can't determine from string alone
   }

@@ -100,8 +100,24 @@ function validateVersion(version: string): boolean {
   return valid(version) !== null;
 }
 
-// Check if new version is higher
-function isVersionHigher(current: string, newVersion: string): boolean {
+// Check if git tag exists for version
+function tagExists(version: string): boolean {
+  try {
+    const tag = `v${version}`;
+    execSync(`git rev-parse -q --verify "refs/tags/${tag}"`, { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Check if new version is higher or if current version hasn't been released
+function isVersionValid(current: string, newVersion: string): boolean {
+  // If releasing current version, check if tag exists
+  if (newVersion === current) {
+    return !tagExists(newVersion);
+  }
+  // Otherwise, must be higher
   return gte(newVersion, current) && newVersion !== current;
 }
 
@@ -370,44 +386,69 @@ async function main() {
       continue;
     }
     
-    if (!isVersionHigher(currentVersion, newVersion)) {
-      error(`New version (${newVersion}) must be higher than current version (${currentVersion})`);
+    // Check if version is valid
+    if (!isVersionValid(currentVersion, newVersion)) {
+      if (newVersion === currentVersion) {
+        if (tagExists(newVersion)) {
+          error(`Version ${newVersion} has already been released (tag v${newVersion} exists)`);
+          info(`Current version: ${currentVersion}`);
+          info(`To release this version, create a new version first, or delete the tag if needed.`);
+        } else {
+          // This shouldn't happen, but just in case
+          error(`Cannot release version ${newVersion}`);
+        }
+      } else {
+        error(`New version (${newVersion}) must be higher than current version (${currentVersion})`);
+      }
       continue;
+    }
+    
+    // Warn if releasing current version
+    if (newVersion === currentVersion) {
+      info(`⚠️  Releasing current version ${currentVersion} (no tag exists yet)`);
     }
     
     validVersion = true;
   }
   
   // Confirm
-  log(`\n📦 Version will be updated from ${currentVersion} to ${newVersion}`, 'yellow');
+  if (newVersion === currentVersion) {
+    log(`\n📦 Releasing current version: ${newVersion}`, 'yellow');
+  } else {
+    log(`\n📦 Version will be updated from ${currentVersion} to ${newVersion}`, 'yellow');
+  }
   const confirm = await prompt('Continue? (y/n): ');
   if (confirm.toLowerCase() !== 'y') {
     info('Aborted.');
     process.exit(0);
   }
   
-  // Update package.json
-  log('\n📝 Updating package.json...', 'bright');
-  pkg.version = newVersion!;
-  writePackageJson(pkg);
-  success(`Updated version to ${newVersion}`);
-  
-  // Commit version bump
-  log('\n📝 Committing version bump...', 'bright');
-  try {
-    execSync(`git add package.json`, { cwd: rootDir, stdio: 'pipe' });
-    execSync(`git commit -m "chore: bump version to ${newVersion}"`, { 
-      cwd: rootDir, 
-      stdio: 'pipe' 
-    });
-    success(`Committed version bump to ${newVersion}`);
-  } catch (err) {
-    warning(`Failed to commit version bump: ${err}`);
-    const proceed = await prompt('Continue without committing? (y/n): ');
-    if (proceed.toLowerCase() !== 'y') {
-      info('Aborted. Please commit manually.');
-      process.exit(0);
+  // Update package.json (only if version changed)
+  if (newVersion !== currentVersion) {
+    log('\n📝 Updating package.json...', 'bright');
+    pkg.version = newVersion!;
+    writePackageJson(pkg);
+    success(`Updated version to ${newVersion}`);
+    
+    // Commit version bump
+    log('\n📝 Committing version bump...', 'bright');
+    try {
+      execSync(`git add package.json`, { cwd: rootDir, stdio: 'pipe' });
+      execSync(`git commit -m "chore: bump version to ${newVersion}"`, { 
+        cwd: rootDir, 
+        stdio: 'pipe' 
+      });
+      success(`Committed version bump to ${newVersion}`);
+    } catch (err) {
+      warning(`Failed to commit version bump: ${err}`);
+      const proceed = await prompt('Continue without committing? (y/n): ');
+      if (proceed.toLowerCase() !== 'y') {
+        info('Aborted. Please commit manually.');
+        process.exit(0);
+      }
     }
+  } else {
+    info(`Using current version ${currentVersion} (no version bump needed)`);
   }
   
   // Prompt for release notes

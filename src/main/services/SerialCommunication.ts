@@ -5,7 +5,7 @@
 
 import { SerialPort } from 'serialport';
 import { EventEmitter } from 'events';
-import type { ApiResponse } from '../../shared/types/macropad';
+// import type { ApiResponse } from '../../shared/types/macropad'; // Unused
 
 export interface SerialResponse {
   status: 'OK' | 'ERROR' | 'READY' | 'PROGRESS' | 'DONE';
@@ -542,18 +542,22 @@ export class SerialCommunication extends EventEmitter {
           
           this.accumulatingJson = false;
           this.jsonAccumulator = '';
-          this.pendingResolve({ 
-            status, 
-            data: jsonString,
-            error: jsonResponse.status === 'error' ? (jsonResponse.error?.message || jsonResponse.error?.code || 'Unknown error') : undefined
-          });
-          this.pendingResolve = null;
+          if (this.pendingResolve) {
+            this.pendingResolve({ 
+              status, 
+              data: jsonString,
+              error: jsonResponse.status === 'error' ? (jsonResponse.error?.message || jsonResponse.error?.code || 'Unknown error') : undefined
+            });
+            this.pendingResolve = null;
+          }
         } catch (parseError) {
           console.error(`[SerialCommunication] ❌ Failed to parse accumulated JSON:`, parseError);
           this.accumulatingJson = false;
           this.jsonAccumulator = '';
-          this.pendingResolve({ status: 'ERROR', error: 'Failed to parse JSON response' });
-          this.pendingResolve = null;
+          if (this.pendingResolve) {
+            this.pendingResolve({ status: 'ERROR', error: 'Failed to parse JSON response' });
+            this.pendingResolve = null;
+          }
         }
       } else {
         console.log(`[SerialCommunication]    JSON still incomplete, continuing accumulation`);
@@ -619,8 +623,10 @@ export class SerialCommunication extends EventEmitter {
       console.log(`[SerialCommunication] ✅ Resolving with OK response`);
       this.accumulatingJson = false;
       this.jsonAccumulator = '';
-      this.pendingResolve({ status: 'OK', data });
-      this.pendingResolve = null;
+      if (this.pendingResolve) {
+        this.pendingResolve({ status: 'OK', data });
+        this.pendingResolve = null;
+      }
     } else if (this.accumulatingJson) {
       // Continue accumulating JSON
       console.log(`[SerialCommunication] 📦 Accumulating JSON line`);
@@ -633,8 +639,10 @@ export class SerialCommunication extends EventEmitter {
         const completeData = this.jsonAccumulator.trim();
         this.accumulatingJson = false;
         this.jsonAccumulator = '';
-        this.pendingResolve({ status: 'OK', data: completeData });
-        this.pendingResolve = null;
+        if (this.pendingResolve) {
+          this.pendingResolve({ status: 'OK', data: completeData });
+          this.pendingResolve = null;
+        }
       } else {
         console.log(`[SerialCommunication]    JSON still incomplete, continuing accumulation`);
       }
@@ -646,8 +654,10 @@ export class SerialCommunication extends EventEmitter {
       console.log(`[SerialCommunication]    Error: ${error}`);
       this.accumulatingJson = false;
       this.jsonAccumulator = '';
-      this.pendingResolve({ status: 'ERROR', error });
-      this.pendingResolve = null;
+      if (this.pendingResolve) {
+        this.pendingResolve({ status: 'ERROR', error });
+        this.pendingResolve = null;
+      }
     } else if (line.startsWith('READY:') || line === 'READY' || line.startsWith('OK:READY')) {
       // Handle "READY:Send JSON data", "READY", and "OK:READY" responses
       // Extract data after READY: if present
@@ -658,11 +668,15 @@ export class SerialCommunication extends EventEmitter {
       console.log(`[SerialCommunication]    Resolving promise to allow next phase (JSON send)`);
       const resolveFn = this.pendingResolve;
       this.pendingResolve = null; // Clear before resolving to allow next command
-      resolveFn({ status: 'READY', data: readyData });
+      if (resolveFn) {
+        resolveFn({ status: 'READY', data: readyData });
+      }
     } else if (line.startsWith('PROGRESS:')) {
       const progress = parseInt(line.substring(9), 10);
       console.log(`[SerialCommunication] 📊 PROGRESS response: ${progress}%`);
-      this.pendingResolve({ status: 'PROGRESS', progress });
+      if (this.pendingResolve) {
+        this.pendingResolve({ status: 'PROGRESS', progress });
+      }
       // Don't clear pendingResolve - more progress coming
     } else if (line === 'DONE') {
       console.log(`[SerialCommunication] ✅ DONE response detected`);
@@ -672,12 +686,17 @@ export class SerialCommunication extends EventEmitter {
         const completeData = this.jsonAccumulator.trim();
         this.accumulatingJson = false;
         this.jsonAccumulator = '';
-        this.pendingResolve({ status: 'OK', data: completeData });
+        if (this.pendingResolve) {
+          this.pendingResolve({ status: 'OK', data: completeData });
+          this.pendingResolve = null;
+        }
       } else {
         console.log(`[SerialCommunication]    Resolving with DONE status`);
-        this.pendingResolve({ status: 'DONE' });
+        if (this.pendingResolve) {
+          this.pendingResolve({ status: 'DONE' });
+          this.pendingResolve = null;
+        }
       }
-      this.pendingResolve = null;
     } else {
       console.log(`[SerialCommunication] ⚠️  Unknown response format: "${line}"`);
       console.log(`[SerialCommunication]    Not processing - waiting for known format`);
@@ -1008,7 +1027,7 @@ export class SerialCommunication extends EventEmitter {
    * Uses filesystem:write validation (firmware validates before writing)
    * Returns { valid: boolean; error?: string }
    */
-  async validateConfig(filename: string, data: any): Promise<{ valid: boolean; error?: string }> {
+  async validateConfig(_filename: string, data: any): Promise<{ valid: boolean; error?: string }> {
     try {
       const jsonData = JSON.stringify(data);
       
@@ -1180,8 +1199,11 @@ export class SerialCommunication extends EventEmitter {
   /**
    * Detect serial chip type (CH9102F or CP2102N)
    * Returns 'ch9102f', 'cp2102n', or 'unknown'
+   * @deprecated Not currently used
    */
-  private async detectChipType(): Promise<'ch9102f' | 'cp2102n' | 'unknown'> {
+  // @ts-ignore - Reserved for future use
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  private async _detectChipType(): Promise<'ch9102f' | 'cp2102n' | 'unknown'> {
     // Try to get port info to detect chip type
     // CH9102F and CP2102N have different vendor/product IDs
     // For now, we'll try both sequences and see which works

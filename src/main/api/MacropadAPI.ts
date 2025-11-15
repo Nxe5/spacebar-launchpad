@@ -4,8 +4,6 @@
  */
 
 import type {
-  MacropadDevice,
-  DeviceConfiguration,
   Macro,
   SystemStatus,
   ApiResponse,

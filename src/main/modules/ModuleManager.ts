@@ -1,18 +1,8 @@
 import { app } from 'electron';
-import { join, dirname } from 'path';
-import { fileURLToPath } from 'url';
+import { join } from 'path';
 import { ManifestLoader } from '../manifest/ManifestLoader';
 import { DeviceModule } from './DeviceModule';
 import type { DeviceManifest } from '../../shared/types/manifest';
-
-// Get __dirname equivalent for ES modules
-const getDirname = () => {
-  try {
-    return dirname(fileURLToPath(import.meta.url));
-  } catch {
-    return process.cwd();
-  }
-};
 
 export class ModuleManager {
   private loader: ManifestLoader;
@@ -46,13 +36,10 @@ export class ModuleManager {
     console.log('[ModuleManager] Process exec path:', process.execPath);
     
     // Try multiple possible paths
-    const builtDir = getDirname();
-    console.log('[ModuleManager] Built directory (from getDirname()):', builtDir);
-    
     const possiblePaths = [
       join(appPath, 'modules'), // Standard path
       join(process.cwd(), 'modules'), // Current working directory
-      join(builtDir, '..', '..', 'modules'), // Relative to built file
+      join(__dirname, '..', '..', 'modules'), // Relative to built file
     ];
     
     console.log('[ModuleManager] Checking possible module paths:');
