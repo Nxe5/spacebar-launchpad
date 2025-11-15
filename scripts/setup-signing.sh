@@ -2,7 +2,8 @@
 # Setup Script for Code Signing
 # This script helps set up GPG and code signing certificates
 
-set -e
+# Don't exit on error - we want to handle cases gracefully
+set +e
 
 echo "🔐 Code Signing Setup"
 echo "===================="
@@ -23,9 +24,13 @@ echo ""
 
 # Check for existing GPG keys
 echo "Checking for existing GPG keys..."
-KEYS=$(gpg --list-secret-keys --keyid-format LONG 2>/dev/null | grep -c "sec" || echo "0")
+KEY_LIST=$(gpg --list-secret-keys --keyid-format LONG 2>/dev/null)
+KEY_COUNT=$(echo "$KEY_LIST" | grep -c "^sec" 2>/dev/null || echo "0")
+# Remove any whitespace/newlines and ensure it's a number
+KEY_COUNT=$(echo "$KEY_COUNT" | tr -d '[:space:]' | grep -E '^[0-9]+$' || echo "0")
 
-if [ "$KEYS" -eq "0" ]; then
+# Also check if KEY_LIST is empty
+if [ -z "$KEY_LIST" ] || [ -z "$KEY_COUNT" ] || [ "$KEY_COUNT" = "0" ] || [ "$KEY_COUNT" = "00" ]; then
     echo "⚠️  No GPG keys found."
     echo ""
     echo "Would you like to generate a new GPG key? (y/n)"
@@ -40,31 +45,54 @@ if [ "$KEYS" -eq "0" ]; then
         echo ""
         gpg --full-generate-key
         
-        echo ""
-        echo "✅ GPG key generated!"
+        if [ $? -eq 0 ]; then
+            echo ""
+            echo "✅ GPG key generated!"
+        else
+            echo ""
+            echo "❌ Failed to generate GPG key"
+            exit 1
+        fi
     else
         echo "Skipping GPG key generation."
+        echo ""
+        echo "You need a GPG key to sign releases. Generate one later with:"
+        echo "  gpg --full-generate-key"
+        exit 0
     fi
 else
-    echo "✅ Found $KEYS GPG key(s)"
+    echo "✅ Found $KEY_COUNT GPG key(s)"
     echo ""
     echo "Your GPG keys:"
-    gpg --list-secret-keys --keyid-format LONG
+    gpg --list-secret-keys --keyid-format LONG 2>/dev/null
 fi
 
 echo ""
 echo "📝 Exporting public key..."
-KEY_ID=$(gpg --list-secret-keys --keyid-format LONG 2>/dev/null | grep "sec" | head -1 | awk '{print $2}' | cut -d'/' -f2)
+KEY_ID=$(gpg --list-secret-keys --keyid-format LONG 2>/dev/null | grep "^sec" | head -1 | awk '{print $2}' | cut -d'/' -f2)
 
 if [ -z "$KEY_ID" ]; then
     echo "❌ Could not find GPG key ID"
+    echo ""
+    echo "Try listing your keys manually:"
+    echo "  gpg --list-secret-keys --keyid-format LONG"
     exit 1
 fi
 
 echo "Using key: $KEY_ID"
+
+# Ensure directory exists
+mkdir -p docs/security
+
+# Export public key
 gpg --armor --export "$KEY_ID" > docs/security/spacebar-labs-public-key.asc
 
-echo "✅ Public key exported to: docs/security/spacebar-labs-public-key.asc"
+if [ $? -eq 0 ]; then
+    echo "✅ Public key exported to: docs/security/spacebar-labs-public-key.asc"
+else
+    echo "❌ Failed to export public key"
+    exit 1
+fi
 echo ""
 echo "📋 Next steps:"
 echo "1. Add this public key to GitHub:"
