@@ -328,7 +328,9 @@ export class ConnectionManager extends EventEmitter {
 
   /**
    * Handle device connected event
+   * @ts-ignore - Reserved for future use
    */
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   private handleDeviceConnected(deviceId: string): void {
     this.updateConnectionState(deviceId, {
       status: 'connected',

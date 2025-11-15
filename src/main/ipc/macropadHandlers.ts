@@ -57,7 +57,9 @@ function getSerialComm(serialPort: string): SerialCommunication {
 
 /**
  * Get device identifier (IP for WiFi, serialPort for Serial)
+ * @ts-ignore - Reserved for future use
  */
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 function _getDeviceId(device: MacropadDevice | string): string {
   if (typeof device === 'string') {
     return device;
@@ -67,7 +69,9 @@ function _getDeviceId(device: MacropadDevice | string): string {
 
 /**
  * Check if device uses serial communication
+ * @ts-ignore - Reserved for future use
  */
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 function _isSerialDevice(device: MacropadDevice | string): boolean {
   if (typeof device === 'string') {
     return false; // Can't determine from string alone

@@ -13,6 +13,8 @@ export class DeviceModule {
   public manifest: DeviceManifest;
   public modulePath: string;
   public connection: DeviceConnection | null = null;
+  // @ts-ignore - Reserved for future use
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   private instance: unknown = null;
   private components: Map<string, unknown> = new Map();
 
